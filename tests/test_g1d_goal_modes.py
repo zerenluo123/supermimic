@@ -36,6 +36,7 @@ from tests.test_g1d_urr_goal import _motion, _rep, _robot_state
 
 FULL = [1.0] * 6
 THREE_POINT = [0.0, 1.0, 1.0, 1.0, 0.0, 0.0]  # the body point and the palms
+TWO_POINT = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0]  # the palms
 
 
 def _command(num_envs: int, modes: dict[str, float]) -> G1DMotionCommand:
@@ -71,7 +72,7 @@ def test_each_reset_draws_the_mode_of_its_episode():
   cmd._draw_modes(torch.arange(4))
   assert cmd.mode.tolist() == [THREE_POINT] * 4
   with pytest.raises(ValueError, match="goal modes"):
-    _command(4, {"two_point": 1.0})
+    _command(4, {"one_point": 1.0})
   with pytest.raises(ValueError, match="sum to 1"):
     _command(4, {"full": 0.6, "three_point": 0.6})
 
@@ -205,4 +206,19 @@ def test_palm_world_error_is_the_palm_keypoints_distance():
   expected = palms(ref_pos, ref_quat, ref_joints) - palms(root_pos, root_quat, qj)
   torch.testing.assert_close(
     terms["palm_world_err"], expected.norm(dim=-1).mean(-1), atol=1e-5, rtol=0
+  )
+
+
+def test_three_modes_draw_with_their_probabilities():
+  assert C.GOAL_MODES["two_point"] == tuple(
+    part for part, given in zip(C.GOAL_PARTS, TWO_POINT, strict=True) if given
+  )
+  torch.manual_seed(0)
+  n = 40000
+  cmd = _command(n, {"full": 0.5, "three_point": 0.25, "two_point": 0.25})
+  cmd._draw_modes(torch.arange(n))
+  rows, counts = cmd.mode.unique(dim=0, return_counts=True)
+  assert rows.tolist() == [TWO_POINT, THREE_POINT, FULL]
+  torch.testing.assert_close(
+    counts / n, torch.tensor([0.25, 0.25, 0.5]), atol=0.01, rtol=0
   )

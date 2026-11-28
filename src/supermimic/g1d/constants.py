@@ -91,6 +91,8 @@ GOAL_PARTS = ("chassis", *URR_BODIES)
 GOAL_MODES = {
   "full": GOAL_PARTS,
   "three_point": ("torso_link", "left_wrist_yaw_link", "right_wrist_yaw_link"),
+  # ScaleBFM's UMI-2: the palms alone, as a teleoperator's two hands give them.
+  "two_point": ("left_wrist_yaw_link", "right_wrist_yaw_link"),
 }
 
 # Chassis and column commands are MAX * tanh(a), the same in the simulator and in
