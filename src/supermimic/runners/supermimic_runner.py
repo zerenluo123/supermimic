@@ -67,18 +67,22 @@ class SuperMimicRunnerCfg:
   frame for the chassis and the keypoints, each with its orientation, as
   ``[pos, rot]`` (``urr_robot``) or ``[pos, pos_rel, rot, rot_rel]``
   (``urr_robot_rel``; both need ``g1d_chassis_window``). The critic keeps the
-  joints."""
+  joints. Training the G1-D sets ``urr_robot_rel`` unless the command line sets it
+  (``apply_g1d_defaults``)."""
   g1d_critic_urr: bool = False
   """G1-D: also give the critic the window's URR keypoint poses and twists and the
-  robot's own keypoints."""
+  robot's own keypoints. Training the G1-D turns it on unless the command line sets
+  it (``apply_g1d_defaults``)."""
   g1d_chassis_window: bool = False
   """G1-D actor goal: each window frame's reference chassis position and heading
   relative to the robot, in place of the current frame's position alone; the
-  odometry noise goes on the robot's own pose."""
+  odometry noise goes on the robot's own pose. Training the G1-D on a robot-frame
+  goal turns it on unless the command line sets it (``apply_g1d_defaults``)."""
   g1d_urr_table: bool = True
   """G1-D: tabulate the motion's URR keypoints once (on the GPU); False computes
   them from the reference joints on each use instead, the same values without the
-  table's memory."""
+  table's memory. Training the G1-D computes them unless the command line sets it
+  (``apply_g1d_defaults``)."""
   g1d_planar_chassis: bool = False
   """G1-D world model: keep the chassis in the plane (x, y, yaw) as the plant does,
   dropping the predicted Δv_z, Δw_x, Δw_y. Off, the imagined chassis can lift and
@@ -106,7 +110,9 @@ class SuperMimicRunnerCfg:
   (``C.GOAL_MODES``) with its probability and keeps it for the episode; imagined
   rollouts keep their start's. The actor's normalized goal has the mode's withheld
   parts zeroed, and the actor and the critic read the mode's bit per part. Needs a
-  robot-frame ``g1d_actor_goal``. Empty: the whole goal, no mode."""
+  robot-frame ``g1d_actor_goal``. Empty: the whole goal, no mode. Training the G1-D
+  on a robot-frame goal sets full 0.6, three_point 0.4 unless the command line sets
+  it (``apply_g1d_defaults``)."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):

@@ -1,13 +1,15 @@
 """The G1-D trains on proprio with a 10-frame history, the planar diff-drive chassis,
-narrow reward kernels, an averaged actor and the next 10 goal frames unless told
-otherwise."""
+narrow reward kernels, an averaged actor, the next 10 goal frames, ScaleBFM's robot-frame
+goal in the full / three-point modes, a critic that reads the URR keypoints, the stiff
+chassis and the world-frame reward unless told otherwise."""
 
 from __future__ import annotations
 
 import pytest
 
+from supermimic.g1d.env_cfg import g1d_env_cfg
 from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
-from supermimic.scripts.train import apply_g1d_defaults
+from supermimic.scripts.train import apply_g1d_defaults, apply_g1d_env_defaults
 
 
 def test_g1d_defaults_fill_in_proprio_and_history():
@@ -90,3 +92,54 @@ def test_g1d_keeps_an_explicit_goal_frame_stride(args):
   cfg = SuperMimicRunnerCfg()  # tyro has parsed the explicit 5 into the cfg
   apply_g1d_defaults(cfg, args)
   assert cfg.goal_frame_stride == 5
+
+
+def test_g1d_defaults_set_the_robot_frame_goal_in_two_modes():
+  cfg = SuperMimicRunnerCfg()
+  apply_g1d_defaults(cfg, [])
+  assert cfg.g1d_actor_goal == "urr_robot_rel"
+  assert cfg.g1d_chassis_window
+  assert cfg.g1d_goal_modes == {"full": 0.6, "three_point": 0.4}
+  assert cfg.g1d_critic_urr
+  assert not cfg.g1d_urr_table
+
+
+def test_g1d_keeps_an_explicit_goal_and_its_settings():
+  cfg = SuperMimicRunnerCfg(g1d_goal_modes={"full": 0.5, "two_point": 0.5})
+  apply_g1d_defaults(
+    cfg, ["--runner.g1d-goal-modes", "{'full': 0.5, 'two_point': 0.5}"]
+  )
+  assert cfg.g1d_goal_modes == {"full": 0.5, "two_point": 0.5}
+  cfg = SuperMimicRunnerCfg(g1d_actor_goal="urr")  # the keypoints, no window or modes
+  apply_g1d_defaults(cfg, ["--runner.g1d-actor-goal", "urr"])
+  assert (cfg.g1d_actor_goal, cfg.g1d_chassis_window, cfg.g1d_goal_modes) == (
+    "urr",
+    False,
+    {},
+  )
+  cfg = SuperMimicRunnerCfg(g1d_urr_table=True)
+  apply_g1d_defaults(
+    cfg, ["--runner.g1d_urr_table=True", "--runner.g1d-critic-urr", "False"]
+  )
+  assert (cfg.g1d_urr_table, cfg.g1d_critic_urr) == (True, False)
+
+
+def test_g1d_env_defaults_stiffen_the_chassis_and_score_in_the_world_frame():
+  env = g1d_env_cfg()
+  apply_g1d_env_defaults(env, [])
+  assert env.actions["joint_pos"].stiff_chassis
+  assert env.commands["motion"].world_reward
+
+
+def test_g1d_keeps_an_explicit_plant_and_reward():
+  env = g1d_env_cfg()  # tyro has parsed the explicit False into the cfg
+  apply_g1d_env_defaults(
+    env,
+    [
+      "--env.actions.joint-pos.stiff-chassis",
+      "False",
+      "--env.commands.motion.world_reward=False",
+    ],
+  )
+  assert not env.actions["joint_pos"].stiff_chassis
+  assert not env.commands["motion"].world_reward

@@ -356,7 +356,8 @@ class G1DActionCfg(ActionTermCfg):
   stiff_chassis: bool = False
   """Stiff, traction-limited chassis drives behind a TAU command filter (see
   ``G1DAction``); False keeps the soft TAU drives of SuperMimic-Reproduced. The
-  checkpoint records it (``run.json`` "plant"), and evaluation follows it."""
+  checkpoint records it (``run.json`` "plant"), and evaluation follows it. Training
+  the G1-D turns it on unless the command line sets it (``apply_g1d_env_defaults``)."""
 
   def build(self, env: ManagerBasedRlEnv) -> G1DAction:
     return G1DAction(self, env)
@@ -733,7 +734,8 @@ class G1DMotionCommandCfg(MotionCommandCfg):
   world_reward: bool = False
   """Score every tracked body against its reference in the world frame, as ScaleBFM
   does, instead of re-anchoring the bodies at the robot's chassis; the two chassis
-  terms go (``apply_reward_rule``). The world model's reward follows."""
+  terms go (``apply_reward_rule``). The world model's reward follows. Training the
+  G1-D turns it on unless the command line sets it (``apply_g1d_env_defaults``)."""
   failure_rule: Literal["soft", "strict"] = "soft"
   """The failure rules (``FAILURE_RULE_PRESETS``), set on the terminations by
   ``apply_failure_rule``; the world model's imagined termination follows."""

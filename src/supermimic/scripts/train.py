@@ -16,6 +16,7 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg  # noqa: E402
 
 import supermimic.tasks  # noqa: E402, F401
 from supermimic.g1d.env_cfg import apply_failure_rule, apply_reward_rule  # noqa: E402
+from supermimic.g1d.representation import ROBOT_FRAME_GOALS  # noqa: E402
 from supermimic.representations import set_goal_frame_stride  # noqa: E402
 from supermimic.runners.supermimic_runner import (  # noqa: E402
   SuperMimicRunner,
@@ -64,8 +65,13 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   and never sideways (``g1d_planar_chassis``, ``g1d_diff_drive``), with PartyMimic's
   narrow world-model reward kernels (``wm_reward_std_scale`` 0.35), an averaged
   actor (``policy.actor_ema`` 0.995) and PartyMimic's goal window, the next 10 frames
-  (``goal_frame_stride`` 1). Fills in what the command line leaves at the G1 defaults
-  and refuses ``--runner.actor-obs rep_state``."""
+  (``goal_frame_stride`` 1). Its goal is ScaleBFM's per-body targets in the robot's
+  chassis frame (``g1d_actor_goal`` ``urr_robot_rel``, so ``g1d_chassis_window``)
+  in two modes, whole body 0.6 and three points 0.4 (``g1d_goal_modes``); the critic
+  also reads the URR keypoints (``g1d_critic_urr``), computed on use rather than
+  tabulated (``g1d_urr_table`` False), as a 1349 h library's table does not fit.
+  Fills in what the command line leaves at the G1 defaults and refuses
+  ``--runner.actor-obs rep_state``."""
   if runner.representation == "gencoord":
     runner.representation = "g1d"
     print("[INFO] Auto-detected g1d representation from task_id")
@@ -101,6 +107,43 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   if runner.goal_frame_stride == 5 and not _passed(args, "--runner.goal-frame-stride"):
     runner.goal_frame_stride = 1
     print("[INFO] G1-D goal window: the next 10 frames (stride 1)")
+  if runner.g1d_actor_goal == "joints" and not _passed(args, "--runner.g1d-actor-goal"):
+    runner.g1d_actor_goal = "urr_robot_rel"
+    print("[INFO] G1-D actor goal: urr_robot_rel")
+  if runner.g1d_actor_goal in ROBOT_FRAME_GOALS:
+    if not runner.g1d_chassis_window and not _passed(
+      args, "--runner.g1d-chassis-window"
+    ):
+      runner.g1d_chassis_window = True
+      print("[INFO] G1-D actor goal: every window frame's chassis")
+    if not runner.g1d_goal_modes and not _passed(args, "--runner.g1d-goal-modes"):
+      runner.g1d_goal_modes = {"full": 0.6, "three_point": 0.4}
+      print("[INFO] G1-D goal modes: full 0.6, three_point 0.4")
+  if not runner.g1d_critic_urr and not _passed(args, "--runner.g1d-critic-urr"):
+    runner.g1d_critic_urr = True
+    print("[INFO] G1-D critic: URR keypoints")
+  if runner.g1d_urr_table and not _passed(args, "--runner.g1d-urr-table"):
+    runner.g1d_urr_table = False
+    print("[INFO] G1-D URR keypoints: computed on use")
+
+
+def apply_g1d_env_defaults(env: ManagerBasedRlEnvCfg, args: list[str]) -> None:
+  """The G1-D trains on the stiff, traction-limited chassis drives
+  (``stiff_chassis``) and scores every body in the world frame, as ScaleBFM
+  (``world_reward``), unless the command line sets them. Call before
+  ``apply_reward_rule``."""
+  joint_pos = env.actions["joint_pos"]
+  if not joint_pos.stiff_chassis and not _passed(
+    args, "--env.actions.joint-pos.stiff-chassis"
+  ):
+    joint_pos.stiff_chassis = True
+    print("[INFO] G1-D plant: stiff chassis drives")
+  motion = env.commands["motion"]
+  if not motion.world_reward and not _passed(
+    args, "--env.commands.motion.world-reward"
+  ):
+    motion.world_reward = True
+    print("[INFO] G1-D reward: every body in the world frame")
 
 
 def main() -> None:
@@ -154,6 +197,7 @@ def main() -> None:
     print("[INFO] Auto-detected maxcoord representation from task_id")
   if chosen_task.endswith("-G1D"):
     apply_g1d_defaults(args.runner, remaining_args)
+    apply_g1d_env_defaults(args.env, remaining_args)
     apply_reward_rule(args.env)
     apply_failure_rule(args.env)
     # The env draws each episode's mode; the actor trains on it.
