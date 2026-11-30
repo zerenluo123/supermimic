@@ -62,9 +62,10 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   """The G1-D trains the deployable actor: proprio with a 10-frame history, never
   the true state, on a world model whose chassis moves as the plant's: in the plane
   and never sideways (``g1d_planar_chassis``, ``g1d_diff_drive``), with PartyMimic's
-  narrow world-model reward kernels (``wm_reward_std_scale`` 0.35) and an averaged
-  actor (``policy.actor_ema`` 0.995). Fills in what the command line leaves at the G1
-  defaults and refuses ``--runner.actor-obs rep_state``."""
+  narrow world-model reward kernels (``wm_reward_std_scale`` 0.35), an averaged
+  actor (``policy.actor_ema`` 0.995) and PartyMimic's goal window, the next 10 frames
+  (``goal_frame_stride`` 1). Fills in what the command line leaves at the G1 defaults
+  and refuses ``--runner.actor-obs rep_state``."""
   if runner.representation == "gencoord":
     runner.representation = "g1d"
     print("[INFO] Auto-detected g1d representation from task_id")
@@ -97,6 +98,9 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   if runner.policy.actor_ema == 0.0 and not _passed(args, "--runner.policy.actor-ema"):
     runner.policy.actor_ema = 0.995
     print("[INFO] G1-D actor: EMA 0.995")
+  if runner.goal_frame_stride == 5 and not _passed(args, "--runner.goal-frame-stride"):
+    runner.goal_frame_stride = 1
+    print("[INFO] G1-D goal window: the next 10 frames (stride 1)")
 
 
 def main() -> None:

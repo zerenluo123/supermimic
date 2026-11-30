@@ -117,7 +117,9 @@ class SuperMimicRunnerCfg:
   goal_frame_stride: int = 5
   """Motion steps between the goal window's 10 frames: 5 (0.1 s apart, 0.9 s
   ahead) as official SuperMimic, 1 for PartyMimic's next 10 frames (0.18 s
-  ahead). Set process-wide (``set_goal_frame_stride``) by ``train.py`` before the
+  ahead). Training the G1-D sets 1 unless the command line sets it
+  (``apply_g1d_defaults``); runs saved before this field existed used 5. Set
+  process-wide (``set_goal_frame_stride``) by ``train.py`` before the
   env is built and by ``load_actor`` before it resets the env."""
   log_interval: int = 10
   save_interval: int = 1000

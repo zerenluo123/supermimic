@@ -1,5 +1,6 @@
 """The G1-D trains on proprio with a 10-frame history, the planar diff-drive chassis,
-narrow reward kernels and an averaged actor unless told otherwise."""
+narrow reward kernels, an averaged actor and the next 10 goal frames unless told
+otherwise."""
 
 from __future__ import annotations
 
@@ -74,3 +75,18 @@ def test_g1d_keeps_explicit_wide_kernels_and_no_ema(args):
   cfg = SuperMimicRunnerCfg()  # tyro has parsed the explicit values into the cfg
   apply_g1d_defaults(cfg, args)
   assert (cfg.wm_reward_std_scale, cfg.policy.actor_ema) == (1.0, 0.0)
+
+
+def test_g1d_defaults_look_at_the_next_ten_frames():
+  cfg = SuperMimicRunnerCfg()
+  apply_g1d_defaults(cfg, [])
+  assert cfg.goal_frame_stride == 1
+
+
+@pytest.mark.parametrize(
+  "args", [["--runner.goal-frame-stride", "5"], ["--runner.goal_frame_stride=5"]]
+)
+def test_g1d_keeps_an_explicit_goal_frame_stride(args):
+  cfg = SuperMimicRunnerCfg()  # tyro has parsed the explicit 5 into the cfg
+  apply_g1d_defaults(cfg, args)
+  assert cfg.goal_frame_stride == 5
