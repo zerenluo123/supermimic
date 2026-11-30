@@ -33,7 +33,7 @@ from supermimic.g1d.env_cfg import (
   g1d_env_cfg,
   set_failure_rule,
 )
-from supermimic.g1d.robot import lift_carries_its_load
+from supermimic.g1d.robot import _VelocityFeedForwardActuator, lift_carries_its_load
 from supermimic.models import MultiEncoderAE
 from supermimic.representations import create_representation, set_goal_frame_stride
 from supermimic.runners.run_config import load_runner_cfg
@@ -137,6 +137,14 @@ def wrist_masses(env: ManagerBasedRlEnv) -> torch.Tensor:
   robot = env.scene["robot"]
   ids = robot.indexing.body_ids[robot.find_bodies(WRIST_BODIES, preserve_order=True)[0]]
   return env.sim.model.body_mass[..., ids]
+
+
+def lift_feed_forward(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Both lift slides' gravity feed-forward (N), ``(..., 2)`` in ``C.LIFT_JOINTS``
+  order: what ``lift_holds_payload`` set."""
+  robot = env.scene["robot"]
+  (lift,) = [a for a in robot.actuators if isinstance(a, _VelocityFeedForwardActuator)]
+  return env.sim.model.actuator_biasprm[..., lift.global_ctrl_ids, 0]
 
 
 def load_actor(

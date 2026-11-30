@@ -73,6 +73,7 @@ def main(
   from supermimic.g1d.benchmark import (
     RULERS,
     checkpoint_plant,
+    lift_feed_forward,
     load_actor,
     make_benchmark_env,
     run_benchmark,
@@ -114,6 +115,12 @@ def main(
     print(
       f"[eval] {name}: wrist masses (kg) left {m[:, 0].min():.4f}-{m[:, 0].max():.4f}, "
       f"right {m[:, 1].min():.4f}-{m[:, 1].max():.4f}",
+      flush=True,
+    )
+    ff = lift_feed_forward(env).reshape(-1, 2)
+    print(
+      f"[eval] {name}: lift feed-forward (N) {ff[:, 0].min():.2f}-{ff[:, 0].max():.2f}, "
+      f"{ff[:, 1].min():.2f}-{ff[:, 1].max():.2f}",
       flush=True,
     )
   # One csv per ruler and mode, the full goal's under the ruler's name alone.
