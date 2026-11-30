@@ -273,14 +273,102 @@ def test_checkpoint_plant_defaults_to_the_soft_chassis(tmp_path):
 
 def test_benchmark_wrist_payload_adds_the_mass_at_both_wrists():
   from supermimic.g1d.benchmark import RULERS, WRIST_BODIES, benchmark_env_cfg
+  from supermimic.g1d.env_cfg import wrist_payload
 
   assert benchmark_env_cfg("clips", RULERS["soft"], 4).events == {}
   cfg = benchmark_env_cfg("clips", RULERS["soft"], 4, wrist_payload=1.5)
   (term,) = cfg.events.values()
   assert term.mode == "startup"
+  assert term.func is wrist_payload
   assert term.params["asset_cfg"].body_names == WRIST_BODIES
-  assert term.params["operation"] == "add"
-  assert term.params["ranges"] == (1.5, 1.5)
+  assert term.params["kg_range"] == (1.5, 1.5)
+  assert term.params["p_none"] == 0.0
+
+
+def _payload_env(num_envs: int, ids: list[int]):
+  from types import SimpleNamespace
+
+  import torch
+
+  default = torch.arange(1.0, 9.0)
+  return SimpleNamespace(
+    num_envs=num_envs,
+    device="cpu",
+    scene={
+      "robot": SimpleNamespace(indexing=SimpleNamespace(body_ids=torch.arange(8)))
+    },
+    sim=SimpleNamespace(
+      model=SimpleNamespace(body_mass=default.repeat(num_envs, 1)),
+      get_default_field=lambda name: default,
+    ),
+  ), SimpleNamespace(name="robot", body_ids=ids)
+
+
+def test_wrist_payload_draws_partymimics_hidden_load():
+  import torch
+
+  from supermimic.g1d.env_cfg import wrist_payload
+
+  torch.manual_seed(0)
+  env, asset_cfg = _payload_env(4000, [5, 2])
+  default = env.sim.get_default_field("body_mass")
+  wrist_payload(env, torch.arange(1, 4000), (0.0, 2.0), 0.25, asset_cfg)
+  kg = env.sim.model.body_mass[:, [5, 2]] - default[[5, 2]]
+  assert torch.equal(env.sim.model.body_mass[0], default)  # env 0 not drawn
+  others = [i for i in range(8) if i not in (5, 2)]
+  assert torch.equal(
+    env.sim.model.body_mass[:, others], default[others].repeat(4000, 1)
+  )
+  kg = kg[1:]
+  none = (kg == 0).all(-1)
+  assert none.float().mean().item() == pytest.approx(0.25, abs=0.03)
+  loaded = kg[~none]
+  assert loaded.min() >= 0 and loaded.max() <= 2
+  assert loaded.mean().item() == pytest.approx(1.0, abs=0.05)
+  assert (loaded[:, 0] != loaded[:, 1]).all()  # each wrist its own draw
+  # Drawn again, the load replaces the last one instead of adding to it.
+  wrist_payload(env, None, (1.0, 1.0), 0.0, asset_cfg)
+  assert torch.allclose(env.sim.model.body_mass[:, [5, 2]], default[[5, 2]] + 1.0)
+
+
+def test_sim_context_reads_each_wrists_load():
+  from types import SimpleNamespace
+
+  import torch
+
+  from supermimic.g1d.env_cfg import wrist_payload
+  from supermimic.sim_context import SimContext, WristPayloadSpec
+
+  env, asset_cfg = _payload_env(3, [5, 2])
+  event = SimpleNamespace(params={"asset_cfg": asset_cfg, "kg_range": (0.0, 2.0)})
+  env.cfg = SimpleNamespace(events={"wrist_payload": event})
+  spec = WristPayloadSpec()
+  ctx = SimContext([spec], spec.bind(env))
+  wrist_payload(env, torch.tensor([1, 2]), (0.0, 2.0), 0.0, asset_cfg)
+  raw = spec.read(env)
+  assert torch.equal(raw[0], torch.zeros(2))
+  assert torch.allclose(
+    raw[1:], env.sim.model.body_mass[1:, [5, 2]] - torch.tensor([6.0, 3.0])
+  )
+  # Normalized as PartyMimic's xi: center 1 kg, half-range 1 kg.
+  assert torch.allclose(ctx.read(env), raw - 1.0)
+
+
+def test_g1d_wrist_payload_is_drawn_before_the_column_carries_it():
+  from supermimic.g1d.env_cfg import WRIST_BODIES, add_wrist_payload, wrist_payload
+  from supermimic.g1d.robot import lift_carries_its_load
+
+  cfg = g1d_env_cfg()
+  add_wrist_payload(cfg, (0.0, 2.0))
+  names = list(cfg.events)
+  assert names.index("wrist_payload") < names.index("lift_load")
+  term = cfg.events["wrist_payload"]
+  assert term.mode == "startup" and term.func is wrist_payload
+  assert term.params["kg_range"] == (0.0, 2.0) and term.params["p_none"] == 0.25
+  assert term.params["asset_cfg"].body_names == WRIST_BODIES
+  assert term.params["asset_cfg"].preserve_order
+  assert cfg.events["lift_load"].func is lift_carries_its_load
+  assert "wrist_payload" not in g1d_env_cfg().events  # off by default
 
 
 def test_benchmark_lift_can_hold_the_wrist_payload():

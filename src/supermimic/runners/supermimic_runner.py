@@ -113,6 +113,11 @@ class SuperMimicRunnerCfg:
   robot-frame ``g1d_actor_goal``. Empty: the whole goal, no mode. Training the G1-D
   on a robot-frame goal sets full 0.6, three_point 0.4 unless the command line sets
   it (``apply_g1d_defaults``)."""
+  g1d_wrist_payload: float = 0.0
+  """G1-D: PartyMimic's hidden wrist payload (``--wrist_payload``), up to this many
+  kg at each wrist, drawn once per env (none in a quarter of them); the column
+  carries it (``add_wrist_payload``). The world model and the critic read each
+  wrist's load from the sim context, the actor does not. 0: no payload."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):

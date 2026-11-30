@@ -19,6 +19,7 @@ from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.utils.torch import configure_torch_backends
 
 import supermimic.tasks  # noqa: F401
+from supermimic.g1d.env_cfg import add_wrist_payload
 from supermimic.g1d.robot import get_g1d_robot_cfg
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
@@ -100,6 +101,8 @@ def play(task_id: str, cfg: PlayConfig) -> None:
         if isinstance(params[key], dict)
         else (0.0, 0.0)
       )
+    if runner_cfg.g1d_wrist_payload > 0:  # its sim-context columns, unloaded
+      add_wrist_payload(env_cfg, (0.0, 0.0), p_none=0.0)
     env_cfg.commands["motion"].debug_vis = True
     # The ghosts sit almost on the grey robot: saturated colors set them apart.
     env_cfg.commands["motion"].viz.ghost_color = (0.1, 0.85, 0.2, 0.6)

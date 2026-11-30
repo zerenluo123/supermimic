@@ -21,15 +21,15 @@ from pathlib import Path
 
 import torch
 from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
-from mjlab.envs.mdp import dr
 from mjlab.managers.event_manager import EventTermCfg
-from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from supermimic.g1d.env_cfg import (
   FAILURE_RULE_PRESETS,
   FAILURE_RULES,
+  WRIST_BODIES,
   FailureRule,
   G1DMotionCommand,
+  add_wrist_payload,
   g1d_env_cfg,
   set_failure_rule,
 )
@@ -42,7 +42,6 @@ from supermimic.tasks.task_spec import build_actor_obs_td
 from supermimic.utils.helpers import unpack_obs_dims
 
 MAX_STEP_REWARD = 0.1  # dt * the positive tracking weights
-WRIST_BODIES = ("left_wrist_yaw_link", "right_wrist_yaw_link")
 
 
 # The training rules (``soft``, ``strict``), and the common ruler of the Reproduced
@@ -98,15 +97,8 @@ def benchmark_env_cfg(
   cfg = g1d_env_cfg(play=True)
   cfg.events = {}
   if wrist_payload:
-    cfg.events["wrist_payload"] = EventTermCfg(
-      mode="startup",
-      func=dr.body_mass,
-      params={
-        "asset_cfg": SceneEntityCfg("robot", body_names=WRIST_BODIES),
-        "operation": "add",
-        "ranges": (wrist_payload, wrist_payload),
-      },
-    )
+    add_wrist_payload(cfg, (wrist_payload, wrist_payload), p_none=0.0)
+  cfg.events.pop("lift_load", None)
   if lift_holds_payload:  # after the mass events
     cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
   cfg.commands["motion"].motion_file = motion_file

@@ -153,6 +153,35 @@ class EncoderBiasSpec(SimContextSpec):
     return env.scene[self._asset_name].data.encoder_bias
 
 
+class WristPayloadSpec(SimContextSpec):
+  """The load each wrist carries (kg), left then right: the mass the G1-D's
+  ``wrist_payload`` event added to the wrist links."""
+
+  name = "wrist_payload"
+  dim = 2
+
+  def __init__(self) -> None:
+    self._body_ids: torch.Tensor | None = None
+
+  def bind(self, env: ManagerBasedRlEnv) -> list[tuple[float, float]]:
+    event_cfg = env.cfg.events.get(self.name)
+    if event_cfg is None:
+      raise RuntimeError(f"WristPayloadSpec: no event '{self.name}' on env.cfg.events")
+    params = event_cfg.params
+    asset_cfg = params["asset_cfg"]
+    ids = env.scene[asset_cfg.name].indexing.body_ids[asset_cfg.body_ids]
+    if len(ids) != self.dim:
+      raise ValueError(f"WristPayloadSpec: expected {self.dim} bodies, got {len(ids)}")
+    self._body_ids = ids
+    return [tuple(params["kg_range"])] * self.dim
+
+  def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    if self._body_ids is None:
+      raise RuntimeError("WristPayloadSpec.read() called before bind()")
+    ids = self._body_ids
+    return env.sim.model.body_mass[:, ids] - env.sim.get_default_field("body_mass")[ids]
+
+
 class SimContext(nn.Module):
   def __init__(self, specs: list[SimContextSpec], ranges: list[tuple[float, float]]):
     super().__init__()
@@ -172,6 +201,7 @@ class SimContext(nn.Module):
       FootFrictionSpec,
       CoMOffsetSpec,
       EncoderBiasSpec,
+      WristPayloadSpec,
     )
     specs = [c() for c in candidates if c.name in env.cfg.events]
     if not specs:

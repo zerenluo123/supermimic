@@ -15,7 +15,11 @@ from mjlab.envs import ManagerBasedRlEnvCfg  # noqa: E402
 from mjlab.tasks.registry import list_tasks, load_env_cfg  # noqa: E402
 
 import supermimic.tasks  # noqa: E402, F401
-from supermimic.g1d.env_cfg import apply_failure_rule, apply_reward_rule  # noqa: E402
+from supermimic.g1d.env_cfg import (  # noqa: E402
+  add_wrist_payload,
+  apply_failure_rule,
+  apply_reward_rule,
+)
 from supermimic.g1d.representation import ROBOT_FRAME_GOALS  # noqa: E402
 from supermimic.representations import set_goal_frame_stride  # noqa: E402
 from supermimic.runners.supermimic_runner import (  # noqa: E402
@@ -202,6 +206,9 @@ def main() -> None:
     apply_failure_rule(args.env)
     # The env draws each episode's mode; the actor trains on it.
     args.env.commands["motion"].goal_modes = dict(args.runner.g1d_goal_modes)
+    if args.runner.g1d_wrist_payload > 0:
+      add_wrist_payload(args.env, (0.0, args.runner.g1d_wrist_payload))
+      print(f"[INFO] G1-D wrist payload: up to {args.runner.g1d_wrist_payload:g} kg")
 
   args.env.commands["motion"].sampling_mode = (
     "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode

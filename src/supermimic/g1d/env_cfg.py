@@ -35,7 +35,11 @@ from mjlab.envs import mdp as base_mdp
 from mjlab.envs.mdp import dr
 from mjlab.managers import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.action_manager import ActionTerm, ActionTermCfg
-from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.event_manager import (
+  EventTermCfg,
+  RecomputeLevel,
+  requires_model_fields,
+)
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
@@ -60,6 +64,7 @@ from supermimic.g1d.robot import (
   COLLISION_GEOMS,
   default_state_q,
   get_g1d_robot_cfg,
+  lift_carries_its_load,
   stiff_drive_params,
   upper_action_scale,
 )
@@ -1111,6 +1116,52 @@ def g1d_failure(env: ManagerBasedRlEnv, rule: str, threshold: float) -> torch.Te
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
+
+
+WRIST_BODIES = ("left_wrist_yaw_link", "right_wrist_yaw_link")
+
+
+@requires_model_fields("body_mass", recompute=RecomputeLevel.set_const)
+def wrist_payload(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  kg_range: tuple[float, float],
+  p_none: float,
+  asset_cfg: SceneEntityCfg,
+) -> None:
+  """PartyMimic's hidden wrist payload: a point mass at each wrist link's center of
+  mass (no inertia), drawn per env: none with probability ``p_none``, else uniform
+  in ``kg_range`` at each wrist independently."""
+  if env_ids is None:
+    env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+  ids = env.scene[asset_cfg.name].indexing.body_ids[asset_cfg.body_ids]
+  lo, hi = kg_range
+  kg = lo + (hi - lo) * torch.rand(len(env_ids), len(ids), device=env.device)
+  kg = kg * (torch.rand(len(env_ids), 1, device=env.device) >= p_none)
+  default = env.sim.get_default_field("body_mass")[ids]
+  env.sim.model.body_mass[env_ids[:, None], ids] = default + kg
+
+
+def add_wrist_payload(
+  cfg: ManagerBasedRlEnvCfg, kg_range: tuple[float, float], p_none: float = 0.25
+) -> None:
+  """Add ``wrist_payload`` once per env (startup; PartyMimic leaves a quarter of the
+  envs unloaded) and let the column carry it as
+  the real lead-screw column does (``lift_carries_its_load``, after it). The sim
+  context gives the world model and the critic each wrist's load; the actor does
+  not see it."""
+  cfg.events["wrist_payload"] = EventTermCfg(
+    mode="startup",
+    func=wrist_payload,
+    params={
+      "asset_cfg": SceneEntityCfg(
+        "robot", body_names=WRIST_BODIES, preserve_order=True
+      ),
+      "kg_range": kg_range,
+      "p_none": p_none,
+    },
+  )
+  cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
 
 
 def g1d_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
