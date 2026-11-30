@@ -1,7 +1,8 @@
 """Tracking benchmark of the G1-D, the protocol of SuperMimic-Reproduced (g1d).
 
 Every clip is played once from its first frame with the deterministic policy: no
-action, proprio, goal or reset noise and no domain randomization; an actor trained
+action, proprio, goal or reset noise and no domain randomization (only an optional
+fixed load at the wrists, ``wrist_payload``); an actor trained
 on goal modes is given the parts of one (``C.GOAL_MODES``; the full goal by
 default). A clip *fails* when a failure rule of the ruler fires (``RULERS``: the
 training rules, or the old Reproduced ones) and stops there. Normalized return = summed step reward / (0.1 *
@@ -19,7 +20,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import torch
-from mjlab.envs import ManagerBasedRlEnv
+from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
+from mjlab.envs.mdp import dr
+from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from supermimic.g1d.env_cfg import (
   FAILURE_RULE_PRESETS,
@@ -37,6 +41,7 @@ from supermimic.tasks.task_spec import build_actor_obs_td
 from supermimic.utils.helpers import unpack_obs_dims
 
 MAX_STEP_REWARD = 0.1  # dt * the positive tracking weights
+WRIST_BODIES = ("left_wrist_yaw_link", "right_wrist_yaw_link")
 
 
 # The training rules (``soft``, ``strict``), and the common ruler of the Reproduced
@@ -74,22 +79,54 @@ def checkpoint_plant(checkpoint_dir: Path) -> dict:
   return run.get("plant", {"chassis": "soft"})
 
 
+def benchmark_env_cfg(
+  motion_file: str,
+  ruler: FailureRule,
+  num_envs: int,
+  plant: dict | None = None,
+  wrist_payload: float = 0.0,
+) -> ManagerBasedRlEnvCfg:
+  """The play cfg without randomization, the ruler's failure rules, on ``plant``
+  (``checkpoint_plant``; default the soft chassis). ``wrist_payload`` (kg): a point
+  mass added at each wrist link's center of mass in every env, as PartyMimic's
+  ``--wrist_payload`` (there drawn per env and hidden from the policy)."""
+  cfg = g1d_env_cfg(play=True)
+  cfg.events = {}
+  if wrist_payload:
+    cfg.events["wrist_payload"] = EventTermCfg(
+      mode="startup",
+      func=dr.body_mass,
+      params={
+        "asset_cfg": SceneEntityCfg("robot", body_names=WRIST_BODIES),
+        "operation": "add",
+        "ranges": (wrist_payload, wrist_payload),
+      },
+    )
+  cfg.commands["motion"].motion_file = motion_file
+  cfg.actions["joint_pos"].stiff_chassis = (plant or {}).get("chassis") == "stiff"
+  set_failure_rule(cfg, ruler)
+  cfg.scene.num_envs = num_envs
+  return cfg
+
+
 def make_benchmark_env(
   motion_file: str,
   ruler: FailureRule,
   num_envs: int,
   device: str,
   plant: dict | None = None,
+  wrist_payload: float = 0.0,
 ) -> ManagerBasedRlEnv:
-  """The play cfg without randomization, the ruler's failure rules, on ``plant``
-  (``checkpoint_plant``; default the soft chassis)."""
-  cfg = g1d_env_cfg(play=True)
-  cfg.events = {}
-  cfg.commands["motion"].motion_file = motion_file
-  cfg.actions["joint_pos"].stiff_chassis = (plant or {}).get("chassis") == "stiff"
-  set_failure_rule(cfg, ruler)
-  cfg.scene.num_envs = num_envs
+  """``benchmark_env_cfg``'s env."""
+  cfg = benchmark_env_cfg(motion_file, ruler, num_envs, plant, wrist_payload)
   return ManagerBasedRlEnv(cfg=cfg, device=device)
+
+
+def wrist_masses(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """The wrist links' masses (kg), ``(..., 2)``: what ``wrist_payload`` set."""
+  robot = env.scene["robot"]
+  ids = robot.indexing.body_ids[robot.find_bodies(WRIST_BODIES, preserve_order=True)[0]]
+  return env.sim.model.body_mass[..., ids]
 
 
 def load_actor(

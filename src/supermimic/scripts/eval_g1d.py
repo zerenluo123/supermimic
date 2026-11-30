@@ -51,6 +51,7 @@ def main(
   every: int = 1,
   steps: tuple[str, ...] = (),
   stop_file: Path | None = None,
+  wrist_payload: float = 0.0,
 ) -> None:
   """``--rulers``: the default training rule (``soft``) by default, ``strict`` the
   other one; ``public`` / ``public_nocol`` (the 0.5 m chassis rule of the old
@@ -59,7 +60,9 @@ def main(
   trained on (``--runner.g1d-goal-modes``), or the full goal.
   ``--steps``: only these checkpoints (directory names, e.g. ``00060000``).
   ``--stop-file``: with ``--watch``, stop once this file exists (training wrote it
-  when it finished) and every checkpoint is evaluated."""
+  when it finished) and every checkpoint is evaluated.
+  ``--wrist-payload``: kg added at each wrist link's center of mass in every env (the
+  policy is not told); score it under its own ``--tag``."""
   import mjlab.tasks  # noqa: F401
   import numpy as np
   import torch
@@ -72,6 +75,7 @@ def main(
     make_benchmark_env,
     run_benchmark,
     summarize,
+    wrist_masses,
   )
   from supermimic.scripts.train_utils import setup_device
 
@@ -93,10 +97,17 @@ def main(
     modes = tuple(trained or ("full",))
   envs = {
     name: make_benchmark_env(
-      motion_file, RULERS[name], min(num_envs, num_clips), device, plant
+      motion_file, RULERS[name], min(num_envs, num_clips), device, plant, wrist_payload
     )
     for name in rulers
   }
+  for name, env in envs.items():
+    m = wrist_masses(env).reshape(-1, 2)
+    print(
+      f"[eval] {name}: wrist masses (kg) left {m[:, 0].min():.4f}-{m[:, 0].max():.4f}, "
+      f"right {m[:, 1].min():.4f}-{m[:, 1].max():.4f}",
+      flush=True,
+    )
   # One csv per ruler and mode, the full goal's under the ruler's name alone.
   runs = {
     (name, mode): f"{tag}_{name}" + ("" if mode == "full" else f"_{mode}")
@@ -153,7 +164,11 @@ def main(
         ]
         with open(csvs[name, mode], "a") as f:
           f.write(",".join(str(x) for x in row) + "\n")
-        out = {"summary": s, "clips": [asdict(c) for c in clips]}
+        out = {
+          "summary": s,
+          "wrist_payload": wrist_payload,
+          "clips": [asdict(c) for c in clips],
+        }
         (ckpt / f"eval_{stem}.json").write_text(json.dumps(out, indent=1))
         print(
           f"[eval] {ckpt.name} {tag}/{name}{'' if mode == 'full' else '/' + mode}: "

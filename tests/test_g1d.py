@@ -271,6 +271,18 @@ def test_checkpoint_plant_defaults_to_the_soft_chassis(tmp_path):
   assert checkpoint_plant(tmp_path) == {"chassis": "stiff"}
 
 
+def test_benchmark_wrist_payload_adds_the_mass_at_both_wrists():
+  from supermimic.g1d.benchmark import RULERS, WRIST_BODIES, benchmark_env_cfg
+
+  assert benchmark_env_cfg("clips", RULERS["soft"], 4).events == {}
+  cfg = benchmark_env_cfg("clips", RULERS["soft"], 4, wrist_payload=1.5)
+  (term,) = cfg.events.values()
+  assert term.mode == "startup"
+  assert term.params["asset_cfg"].body_names == WRIST_BODIES
+  assert term.params["operation"] == "add"
+  assert term.params["ranges"] == (1.5, 1.5)
+
+
 def test_motion_shards_partition_a_packed_library(tmp_path):
   import json
   from types import SimpleNamespace
