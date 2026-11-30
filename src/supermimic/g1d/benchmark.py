@@ -33,7 +33,7 @@ from supermimic.g1d.env_cfg import (
   g1d_env_cfg,
   set_failure_rule,
 )
-from supermimic.g1d.robot import VelocityFeedForwardActuatorCfg
+from supermimic.g1d.robot import lift_carries_its_load
 from supermimic.models import MultiEncoderAE
 from supermimic.representations import create_representation, set_goal_frame_stride
 from supermimic.runners.run_config import load_runner_cfg
@@ -93,23 +93,10 @@ def benchmark_env_cfg(
   mass added at each wrist link's center of mass in every env, as PartyMimic's
   ``--wrist_payload`` (there drawn per env and hidden from the policy). The column's
   gravity feed-forward is the robot's own weight, so the column sinks under the load
-  unless the policy drives it up; ``lift_holds_payload`` adds the load's weight to
-  both slides' feed-forward, a column that holds whatever it carries."""
+  unless the policy drives it up; ``lift_holds_payload`` re-reads it from the loaded
+  masses (``lift_carries_its_load``), a column that holds whatever it carries."""
   cfg = g1d_env_cfg(play=True)
   cfg.events = {}
-  if lift_holds_payload:
-    articulation = cfg.scene.entities["robot"].articulation
-    articulation.actuators = tuple(
-      replace(
-        act,
-        feed_forward={
-          k: f + 2 * wrist_payload * 9.81 for k, f in act.feed_forward.items()
-        },
-      )
-      if isinstance(act, VelocityFeedForwardActuatorCfg)
-      else act
-      for act in articulation.actuators
-    )
   if wrist_payload:
     cfg.events["wrist_payload"] = EventTermCfg(
       mode="startup",
@@ -120,6 +107,8 @@ def benchmark_env_cfg(
         "ranges": (wrist_payload, wrist_payload),
       },
     )
+  if lift_holds_payload:  # after the mass events
+    cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
   cfg.commands["motion"].motion_file = motion_file
   cfg.actions["joint_pos"].stiff_chassis = (plant or {}).get("chassis") == "stiff"
   set_failure_rule(cfg, ruler)

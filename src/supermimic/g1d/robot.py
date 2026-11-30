@@ -7,7 +7,10 @@
   constant TAU (kv = mass / TAU on x and y, inertia / TAU on yaw). The command is
   (vx, wz) in the heading frame.
 * Column: velocity drives on both slides (kv = 0.5 * m_stage / TAU each) plus a
-  constant gravity feed-forward; the MJCF equality keeps the two slides equal.
+  gravity feed-forward, the weight each slide carries; the MJCF equality keeps the
+  two slides equal. ``lift_carries_its_load`` re-reads that weight from each env's
+  masses, so a load the env adds (a wrist payload) is held like the real
+  lead-screw column holds it, instead of sinking the column.
 * No self-collision; robot geoms still collide with the ground plane.
 """
 
@@ -19,6 +22,7 @@ from dataclasses import dataclass, field
 
 import mujoco
 import numpy as np
+import torch
 from mjlab.actuator import (
   BuiltinPositionActuatorCfg,
   BuiltinVelocityActuator,
@@ -28,11 +32,13 @@ from mjlab.actuator import builtin_group as _builtin_group
 from mjlab.actuator.actuator import TransmissionType
 from mjlab.asset_zoo.robots.unitree_g1 import g1_constants as g1c
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
+from mjlab.managers.event_manager import requires_model_fields
 from mjlab.utils.spec_config import CollisionCfg
 
 from supermimic.g1d import constants as C
 
 COLLISION_GEOMS = r".*_col_[0-9]+"
+GRAVITY = 9.81  # the column feed-forward's g
 
 
 def load_spec(visual_mesh_dir: str | None = None) -> mujoco.MjSpec:
@@ -63,13 +69,16 @@ def load_model() -> mujoco.MjModel:
   return load_spec().compile()
 
 
-def _subtree_mass(model: mujoco.MjModel, body: str) -> float:
-  root = model.body(body).id
+def _subtree_ids(model: mujoco.MjModel, root: int) -> list[int]:
   ids = [root]
   for b in range(root + 1, model.nbody):  # bodies are topologically ordered
     if int(model.body_parentid[b]) in ids:
       ids.append(b)
-  return float(model.body_mass[ids].sum())
+  return ids
+
+
+def _subtree_mass(model: mujoco.MjModel, body: str) -> float:
+  return float(model.body_mass[_subtree_ids(model, model.body(body).id)].sum())
 
 
 @functools.lru_cache(maxsize=1)
@@ -85,7 +94,7 @@ def drive_params() -> dict[str, float]:
   m_mt, m_it = _subtree_mass(m, "LZ_mt_Link"), _subtree_mass(m, "LZ_it_Link")
   # Effective mass of one slide coordinate when both slides carry half the column.
   m_stage = (m_mt - m_it) + 4.0 * m_it
-  g = 9.81
+  g = GRAVITY
   return {
     "kv_xy": mass / C.TAU,
     "kv_yaw": float(M[yaw_dof, yaw_dof]) / C.TAU,
@@ -177,6 +186,24 @@ class VelocityFeedForwardActuatorCfg(BuiltinVelocityActuatorCfg):
 
   def build(self, entity, target_ids, target_names):
     return _VelocityFeedForwardActuator(self, entity, target_ids, target_names)
+
+
+@requires_model_fields("actuator_biasprm")
+def lift_carries_its_load(env, env_ids: torch.Tensor | None) -> None:
+  """Startup event, after any mass event: each lift slide's gravity feed-forward
+  becomes the weight of its env's subtree (``drive_params``'s ``ff_mt`` / ``ff_it``
+  with the env's masses), so the column tracks its velocity command whatever it
+  carries."""
+  robot = env.scene["robot"]
+  (lift,) = [a for a in robot.actuators if isinstance(a, _VelocityFeedForwardActuator)]
+  if env_ids is None:
+    env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+  model = env.sim.mj_model
+  joints = robot.indexing.joint_ids[lift.target_ids].tolist()
+  for joint, ctrl in zip(joints, lift.global_ctrl_ids.tolist(), strict=True):
+    bodies = _subtree_ids(model, int(model.jnt_bodyid[joint]))
+    mass = env.sim.model.body_mass[env_ids][:, bodies].sum(-1)
+    env.sim.model.actuator_biasprm[env_ids, ctrl, 0] = mass * GRAVITY
 
 
 def _actuators() -> tuple:

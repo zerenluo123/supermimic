@@ -285,26 +285,56 @@ def test_benchmark_wrist_payload_adds_the_mass_at_both_wrists():
 
 def test_benchmark_lift_can_hold_the_wrist_payload():
   from supermimic.g1d.benchmark import RULERS, benchmark_env_cfg
-  from supermimic.g1d.robot import VelocityFeedForwardActuatorCfg
+  from supermimic.g1d.robot import lift_carries_its_load
 
-  def lift_ff(cfg):
-    (act,) = [
-      a
-      for a in cfg.scene.entities["robot"].articulation.actuators
-      if isinstance(a, VelocityFeedForwardActuatorCfg)
-    ]
-    return act.feed_forward
-
-  plain = lift_ff(benchmark_env_cfg("clips", RULERS["soft"], 4, wrist_payload=1.5))
-  held = lift_ff(
-    benchmark_env_cfg(
-      "clips", RULERS["soft"], 4, wrist_payload=1.5, lift_holds_payload=True
-    )
+  cfg = benchmark_env_cfg(
+    "clips", RULERS["soft"], 4, wrist_payload=1.5, lift_holds_payload=True
   )
-  assert plain == lift_ff(g1d_env_cfg())
-  assert held.keys() == plain.keys() == set(C.LIFT_JOINTS)
-  for k in plain:
-    assert held[k] == pytest.approx(plain[k] + 2 * 1.5 * 9.81)
+  # The feed-forward is re-read after the payload lands.
+  assert list(cfg.events) == ["wrist_payload", "lift_load"]
+  assert cfg.events["lift_load"].mode == "startup"
+  assert cfg.events["lift_load"].func is lift_carries_its_load
+
+
+def test_lift_feed_forward_carries_each_envs_mass():
+  from types import SimpleNamespace
+
+  import torch
+
+  from supermimic.g1d.benchmark import WRIST_BODIES
+  from supermimic.g1d.robot import (
+    _VelocityFeedForwardActuator,
+    drive_params,
+    lift_carries_its_load,
+    load_model,
+  )
+
+  model = load_model()
+  lift = object.__new__(_VelocityFeedForwardActuator)
+  lift._target_ids = torch.tensor([model.joint(j).id for j in C.LIFT_JOINTS])
+  lift._global_ctrl_ids = torch.tensor([3, 1])
+  robot = SimpleNamespace(
+    actuators=[lift], indexing=SimpleNamespace(joint_ids=torch.arange(model.njnt))
+  )
+  mass = torch.tensor(model.body_mass).repeat(3, 1)
+  mass[1, [model.body(b).id for b in WRIST_BODIES]] += 1.5
+  biasprm = torch.zeros(3, 5, 10, dtype=torch.float64)
+  env = SimpleNamespace(
+    scene={"robot": robot},
+    num_envs=3,
+    device="cpu",
+    sim=SimpleNamespace(
+      mj_model=model, model=SimpleNamespace(body_mass=mass, actuator_biasprm=biasprm)
+    ),
+  )
+  lift_carries_its_load(env, torch.tensor([0, 1]))
+  p = drive_params()
+  for ctrl, ff in ((3, p["ff_mt"]), (1, p["ff_it"])):
+    assert biasprm[0, ctrl, 0].item() == pytest.approx(ff)
+    assert biasprm[1, ctrl, 0].item() == pytest.approx(ff + 2 * 1.5 * 9.81)
+  assert biasprm[2].abs().sum() == 0  # env 2 not touched
+  lift_carries_its_load(env, None)
+  assert biasprm[2, 3, 0].item() == pytest.approx(p["ff_mt"])
 
 
 def test_motion_shards_partition_a_packed_library(tmp_path):
