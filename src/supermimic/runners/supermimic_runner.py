@@ -114,6 +114,11 @@ class SuperMimicRunnerCfg:
   kernels, the simulator's reward (logged returns, the reset sampler) and the
   evaluation keep the env's widths. Training the G1-D sets 0.35 unless the command
   line sets it (``apply_g1d_defaults``)."""
+  goal_frame_stride: int = 5
+  """Motion steps between the goal window's 10 frames: 5 (0.1 s apart, 0.9 s
+  ahead) as official SuperMimic, 1 for PartyMimic's next 10 frames (0.18 s
+  ahead). Set process-wide (``set_goal_frame_stride``) by ``train.py`` before the
+  env is built and by ``load_actor`` before it resets the env."""
   log_interval: int = 10
   save_interval: int = 1000
   keep_checkpoints: bool = False

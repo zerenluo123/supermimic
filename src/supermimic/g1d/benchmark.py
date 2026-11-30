@@ -30,7 +30,7 @@ from supermimic.g1d.env_cfg import (
   set_failure_rule,
 )
 from supermimic.models import MultiEncoderAE
-from supermimic.representations import create_representation
+from supermimic.representations import create_representation, set_goal_frame_stride
 from supermimic.runners.run_config import load_runner_cfg
 from supermimic.runners.supermimic_runner import WorldModel, build_actor
 from supermimic.tasks.task_spec import build_actor_obs_td
@@ -105,6 +105,7 @@ def load_actor(
       f"{checkpoint_dir} trained on {checkpoint_plant(checkpoint_dir)}, the env is "
       f"{env_plant}: build it with plant=checkpoint_plant(...)"
     )
+  set_goal_frame_stride(cfg.goal_frame_stride)
   obs, _ = env.reset()
   full_dim, num_goals = unpack_obs_dims(obs)
   rep = create_representation(

@@ -16,6 +16,7 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg  # noqa: E402
 
 import supermimic.tasks  # noqa: E402, F401
 from supermimic.g1d.env_cfg import apply_failure_rule, apply_reward_rule  # noqa: E402
+from supermimic.representations import set_goal_frame_stride  # noqa: E402
 from supermimic.runners.supermimic_runner import (  # noqa: E402
   SuperMimicRunner,
   SuperMimicRunnerCfg,
@@ -158,6 +159,7 @@ def main() -> None:
     "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode
   )
 
+  set_goal_frame_stride(args.runner.goal_frame_stride)
   env = create_env(args.env, args.num_envs, device)
 
   # Init Runner

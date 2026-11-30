@@ -137,9 +137,28 @@ def create_representation(
 # Reference-motion frames exposed in the goal window: a strided future window of
 # NUM_GOAL_FRAMES frames spaced GOAL_FRAME_STRIDE motion steps apart. Motion runs
 # at the control rate (one frame per env step, ~50 Hz / 0.02 s), so stride 5
-# ≈ 0.1 s spacing and a ~0.9 s lookahead with 10 frames.
+# ≈ 0.1 s spacing and a ~0.9 s lookahead with 10 frames. A run may train on
+# another stride (``SuperMimicRunnerCfg.goal_frame_stride``): the process sets it
+# once (``set_goal_frame_stride``) before the env computes its first goal.
 NUM_GOAL_FRAMES = 10
 GOAL_FRAME_STRIDE = 5
+_goal_frame_stride = GOAL_FRAME_STRIDE
+
+
+def set_goal_frame_stride(stride: int) -> None:
+  """Space the goal window's frames ``stride`` motion steps apart from now on: 1 is
+  PartyMimic's window, the next 10 frames (the first is the frame the step is
+  scored on, as PartyMimic's f+1), 0.18 s ahead of it."""
+  global _goal_frame_stride
+  if stride < 1:
+    raise ValueError(f"goal frame stride must be at least 1, got {stride}")
+  _goal_frame_stride = int(stride)
+
+
+def goal_frame_stride() -> int:
+  """The goal window's frame stride in force (``set_goal_frame_stride``)."""
+  return _goal_frame_stride
+
 
 # wm_goal  = [content, rel_pos_b(3*N), rel_ori_b(6*N)]
 # actor_goal = [content, rel_ori_b(6*N)]
@@ -226,7 +245,7 @@ def goal_window_indices(
   clip = clip.clamp(max=motion.motion_ends.numel() - 1)
   last_valid = motion.motion_ends[clip] - 1
   offsets = (
-    torch.arange(NUM_GOAL_FRAMES, device=motion_times.device) * GOAL_FRAME_STRIDE
+    torch.arange(NUM_GOAL_FRAMES, device=motion_times.device) * _goal_frame_stride
   )
   return torch.minimum(motion_times[:, None] + offsets, last_valid[:, None])
 
