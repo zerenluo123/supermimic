@@ -163,6 +163,8 @@ class G1DRepresentation(GenCoordRepresentation):
     motion_cfg = env.command_manager.get_term("motion").cfg
     self.world_reward = motion_cfg.world_reward
     self.world_failure = motion_cfg.world_failure
+    if self.reward_palm_kernel and not self.world_reward:
+      raise ValueError("the palm kernel (wm_palm_kernel) needs the world-frame reward")
     self._soft_joint_pos_limits = state_soft_limits(robot)
     jm = G1DJointMap(robot.joint_names)
     self._lift_cols, self._upper_cols = jm.lift, jm.upper
@@ -508,6 +510,7 @@ class G1DRepresentation(GenCoordRepresentation):
         self._soft_joint_pos_limits,
         self.dt,
         self.reward_std_scale,
+        self.reward_palm_kernel,
       )
       return error, reward
     reward = tracking_reward(

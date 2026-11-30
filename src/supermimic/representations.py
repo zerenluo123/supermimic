@@ -70,6 +70,7 @@ def create_representation(
   g1d_goal_modes: bool = False,
   g1d_diff_drive: bool = False,
   reward_std_scale: float = 1.0,
+  reward_palm_kernel: float = 0.0,
 ) -> StateRepresentation:
   """Create a state representation wired up for training and reward compute."""
   if name != "g1d" and (
@@ -80,11 +81,12 @@ def create_representation(
     or g1d_urr_body_point != "waist"
     or g1d_goal_modes
     or g1d_diff_drive
+    or reward_palm_kernel
   ):
     raise ValueError(
       "g1d_actor_goal / g1d_critic_urr / g1d_chassis_window / g1d_planar_chassis "
-      "/ g1d_urr_body_point / g1d_goal_modes / g1d_diff_drive apply to the g1d "
-      "representation"
+      "/ g1d_urr_body_point / g1d_goal_modes / g1d_diff_drive / wm_palm_kernel "
+      "apply to the g1d representation"
     )
   if name == "gencoord":
     num_joints = infer_num_joints_from_state_dim(full_state_dim)
@@ -119,6 +121,7 @@ def create_representation(
     )
   rep.actor_obs_mode = actor_obs_mode
   rep.reward_std_scale = reward_std_scale
+  rep.reward_palm_kernel = reward_palm_kernel
   if actor_obs_mode == "proprio":
     rep.register_buffer(
       "_proprio_noise_bounds",
@@ -332,6 +335,9 @@ class StateRepresentation(nn.Module, ABC):
   reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on; the simulator's reward keeps the env's widths."""
+
+  reward_palm_kernel: float = 0.0
+  """G1-D: weight of the palm kernel in the world-model reward (0: none)."""
 
   # ------------------------------------------------------------------
   # Abstract methods (must be implemented by subclasses)

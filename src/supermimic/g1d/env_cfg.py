@@ -918,6 +918,26 @@ WRIST_ROWS = [
   C.TRACKED_BODIES.index(n) for n in ("left_wrist_yaw_link", "right_wrist_yaw_link")
 ]
 PALM_OFFSETS = C.URR_OFFSETS[1:3]
+# PartyMimic's end-effector kernel is half the body position kernel wide.
+PALM_KERNEL_STD_MULT = 0.5
+
+
+def palm_world_sq_err(
+  body_pos: torch.Tensor,
+  body_rot: torch.Tensor,
+  ref_pos: torch.Tensor,
+  ref_quat: torch.Tensor,
+) -> torch.Tensor:
+  """``(...)`` mean squared world distance of the two palm points to their
+  references (``body_rot`` rotation matrices of the tracked bodies)."""
+  palm = body_pos.new_tensor(PALM_OFFSETS)
+  pos = body_pos[..., WRIST_ROWS, :] + (
+    body_rot[..., WRIST_ROWS, :, :] @ palm.unsqueeze(-1)
+  ).squeeze(-1)
+  ref = ref_pos[..., WRIST_ROWS, :] + quat_apply(
+    ref_quat[..., WRIST_ROWS, :], palm.expand(*ref_pos.shape[:-2], -1, -1)
+  )
+  return ((pos - ref) ** 2).sum(-1).mean(-1)
 
 
 def tracking_errors(
@@ -991,11 +1011,15 @@ def world_tracking_reward(
   soft_joint_pos_limits: torch.Tensor,
   dt: float,
   pos_ori_std_scale: float = 1.0,
+  palm_kernel: float = 0.0,
 ) -> torch.Tensor:
   """The ``world_reward`` env's step reward, as its reward manager sums
   ``_terms_from``: ``action`` and ``last_action`` are the effective ones and
   ``joint_state`` is ``[qj, vj]``. ``pos_ori_std_scale`` scales the position and
-  orientation kernel widths (the world model's training reward only)."""
+  orientation kernel widths (the world model's training reward only).
+  ``palm_kernel`` > 0 adds PartyMimic's end-effector kernel (``--wrist_kernel``)
+  on the palm points, this weight times exp(-e / std^2): e the palms' mean squared
+  world distance, std half the (scaled) body position width."""
   err = world_tracking_errors(
     body_pos,
     body_rot,
@@ -1011,6 +1035,10 @@ def world_tracking_reward(
     weight * torch.exp(-err[..., i] / (std * scales[i]) ** 2)
     for i, (_, weight, std) in enumerate(WORLD_TRACKING_TERMS)
   )
+  if palm_kernel > 0:
+    e = palm_world_sq_err(body_pos, body_rot, ref_pos, ref_quat)
+    std = PALM_KERNEL_STD_MULT * WORLD_TRACKING_TERMS[0][2] * pos_ori_std_scale
+    reward = reward + palm_kernel * torch.exp(-e / std**2)
   action_rate = ((action - last_action) ** 2).sum(-1)
   joint_pos, _ = joint_state.chunk(2, dim=-1)
   lo, hi = soft_joint_pos_limits.unbind(-1)

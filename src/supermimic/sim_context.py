@@ -168,8 +168,11 @@ class WristPayloadSpec(SimContextSpec):
     if event_cfg is None:
       raise RuntimeError(f"WristPayloadSpec: no event '{self.name}' on env.cfg.events")
     params = event_cfg.params
+    # The event manager resolves its own copy of asset_cfg: look the bodies up.
     asset_cfg = params["asset_cfg"]
-    ids = env.scene[asset_cfg.name].indexing.body_ids[asset_cfg.body_ids]
+    asset = env.scene[asset_cfg.name]
+    local, _ = asset.find_bodies(asset_cfg.body_names, preserve_order=True)
+    ids = asset.indexing.body_ids[local]
     if len(ids) != self.dim:
       raise ValueError(f"WristPayloadSpec: expected {self.dim} bodies, got {len(ids)}")
     self._body_ids = ids

@@ -291,17 +291,20 @@ def _payload_env(num_envs: int, ids: list[int]):
   import torch
 
   default = torch.arange(1.0, 9.0)
+  names = [f"b{i}" for i in range(8)]
+  robot = SimpleNamespace(
+    indexing=SimpleNamespace(body_ids=torch.arange(8)),
+    find_bodies=lambda keys, preserve_order: ([names.index(k) for k in keys], keys),
+  )
   return SimpleNamespace(
     num_envs=num_envs,
     device="cpu",
-    scene={
-      "robot": SimpleNamespace(indexing=SimpleNamespace(body_ids=torch.arange(8)))
-    },
+    scene={"robot": robot},
     sim=SimpleNamespace(
       model=SimpleNamespace(body_mass=default.repeat(num_envs, 1)),
       get_default_field=lambda name: default,
     ),
-  ), SimpleNamespace(name="robot", body_ids=ids)
+  ), SimpleNamespace(name="robot", body_ids=ids, body_names=[names[i] for i in ids])
 
 
 def test_wrist_payload_draws_partymimics_hidden_load():
@@ -340,7 +343,11 @@ def test_sim_context_reads_each_wrists_load():
   from supermimic.sim_context import SimContext, WristPayloadSpec
 
   env, asset_cfg = _payload_env(3, [5, 2])
-  event = SimpleNamespace(params={"asset_cfg": asset_cfg, "kg_range": (0.0, 2.0)})
+  # The env cfg's copy of asset_cfg is unresolved: the spec looks the names up.
+  unresolved = SimpleNamespace(
+    name="robot", body_ids=slice(None), body_names=asset_cfg.body_names
+  )
+  event = SimpleNamespace(params={"asset_cfg": unresolved, "kg_range": (0.0, 2.0)})
   env.cfg = SimpleNamespace(events={"wrist_payload": event})
   spec = WristPayloadSpec()
   ctx = SimContext([spec], spec.bind(env))
@@ -352,6 +359,46 @@ def test_sim_context_reads_each_wrists_load():
   )
   # Normalized as PartyMimic's xi: center 1 kg, half-range 1 kg.
   assert torch.allclose(ctx.read(env), raw - 1.0)
+
+
+def test_palm_kernel_scores_the_palms_benchmark_error():
+  import torch
+  from mjlab.utils.lab_api.math import matrix_from_quat, quat_apply
+
+  from supermimic.g1d.env_cfg import (
+    PALM_OFFSETS,
+    WORLD_TRACKING_TERMS,
+    WRIST_ROWS,
+    palm_world_sq_err,
+    world_tracking_reward,
+  )
+
+  torch.manual_seed(0)
+  n, b = 5, len(C.TRACKED_BODIES)
+
+  def quats():
+    q = torch.randn(n, b, 4)
+    return q / q.norm(dim=-1, keepdim=True)
+
+  pos, quat = torch.randn(n, b, 3) * 0.05, quats()
+  ref_pos, ref_quat = torch.randn(n, b, 3) * 0.05, quats()
+  # The benchmark's palm error (_terms_from), squared and averaged.
+  palm = torch.tensor(PALM_OFFSETS).expand(n, -1, -1)
+  d = ref_pos[:, WRIST_ROWS] + quat_apply(ref_quat[:, WRIST_ROWS], palm)
+  d = d - pos[:, WRIST_ROWS] - quat_apply(quat[:, WRIST_ROWS], palm)
+  e = palm_world_sq_err(pos, matrix_from_quat(quat), ref_pos, ref_quat)
+  assert torch.allclose(e, (d**2).sum(-1).mean(-1), atol=1e-6)
+
+  zeros = torch.zeros(n, b, 3)
+  act = torch.zeros(n, 19)
+  limits = torch.stack([torch.full((C.NJ,), -9.0), torch.full((C.NJ,), 9.0)], -1)
+  args = (pos, matrix_from_quat(quat), zeros, zeros, torch.zeros(n, 2 * C.NJ))
+  args += (act, act, ref_pos, ref_quat, zeros, zeros, limits, 0.02)
+  plain = world_tracking_reward(*args, 0.35)
+  held = world_tracking_reward(*args, 0.35, 0.5)
+  std = 0.5 * WORLD_TRACKING_TERMS[0][2] * 0.35  # 5.25 cm, as PartyMimic's
+  assert std == pytest.approx(0.0525)
+  assert torch.allclose(held - plain, 0.02 * 0.5 * torch.exp(-e / std**2), atol=1e-7)
 
 
 def test_g1d_wrist_payload_is_drawn_before_the_column_carries_it():

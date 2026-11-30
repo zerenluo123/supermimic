@@ -125,6 +125,11 @@ class SuperMimicRunnerCfg:
   kernels, the simulator's reward (logged returns, the reset sampler) and the
   evaluation keep the env's widths. Training the G1-D sets 0.35 unless the command
   line sets it (``apply_g1d_defaults``)."""
+  wm_palm_kernel: float = 0.0
+  """Weight of PartyMimic's end-effector kernel (``--wrist_kernel``, it trains at
+  0.5) in the world-model reward the actor trains on, on the G1-D's palm points
+  (``world_tracking_reward``); the simulator's reward leaves it out. Needs the
+  world-frame reward. 0: none."""
   goal_frame_stride: int = 5
   """Motion steps between the goal window's 10 frames: 5 (0.1 s apart, 0.9 s
   ahead) as official SuperMimic, 1 for PartyMimic's next 10 frames (0.18 s
@@ -233,6 +238,7 @@ def build_world_model(
     g1d_goal_modes=bool(cfg.g1d_goal_modes),
     g1d_diff_drive=cfg.g1d_diff_drive,
     reward_std_scale=cfg.wm_reward_std_scale,
+    reward_palm_kernel=cfg.wm_palm_kernel,
   ).to(device)
 
   representation.bind(env.unwrapped, sim_context)
