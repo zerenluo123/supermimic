@@ -52,6 +52,7 @@ def main(
   steps: tuple[str, ...] = (),
   stop_file: Path | None = None,
   wrist_payload: float = 0.0,
+  lift_holds_payload: bool = False,
 ) -> None:
   """``--rulers``: the default training rule (``soft``) by default, ``strict`` the
   other one; ``public`` / ``public_nocol`` (the 0.5 m chassis rule of the old
@@ -62,7 +63,8 @@ def main(
   ``--stop-file``: with ``--watch``, stop once this file exists (training wrote it
   when it finished) and every checkpoint is evaluated.
   ``--wrist-payload``: kg added at each wrist link's center of mass in every env (the
-  policy is not told); score it under its own ``--tag``."""
+  policy is not told); score it under its own ``--tag``. ``--lift-holds-payload``:
+  the column's feed-forward carries that load too (``benchmark_env_cfg``)."""
   import mjlab.tasks  # noqa: F401
   import numpy as np
   import torch
@@ -97,7 +99,13 @@ def main(
     modes = tuple(trained or ("full",))
   envs = {
     name: make_benchmark_env(
-      motion_file, RULERS[name], min(num_envs, num_clips), device, plant, wrist_payload
+      motion_file,
+      RULERS[name],
+      min(num_envs, num_clips),
+      device,
+      plant,
+      wrist_payload,
+      lift_holds_payload,
     )
     for name in rulers
   }
@@ -167,6 +175,7 @@ def main(
         out = {
           "summary": s,
           "wrist_payload": wrist_payload,
+          "lift_holds_payload": lift_holds_payload,
           "clips": [asdict(c) for c in clips],
         }
         (ckpt / f"eval_{stem}.json").write_text(json.dumps(out, indent=1))

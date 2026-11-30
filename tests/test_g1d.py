@@ -283,6 +283,30 @@ def test_benchmark_wrist_payload_adds_the_mass_at_both_wrists():
   assert term.params["ranges"] == (1.5, 1.5)
 
 
+def test_benchmark_lift_can_hold_the_wrist_payload():
+  from supermimic.g1d.benchmark import RULERS, benchmark_env_cfg
+  from supermimic.g1d.robot import VelocityFeedForwardActuatorCfg
+
+  def lift_ff(cfg):
+    (act,) = [
+      a
+      for a in cfg.scene.entities["robot"].articulation.actuators
+      if isinstance(a, VelocityFeedForwardActuatorCfg)
+    ]
+    return act.feed_forward
+
+  plain = lift_ff(benchmark_env_cfg("clips", RULERS["soft"], 4, wrist_payload=1.5))
+  held = lift_ff(
+    benchmark_env_cfg(
+      "clips", RULERS["soft"], 4, wrist_payload=1.5, lift_holds_payload=True
+    )
+  )
+  assert plain == lift_ff(g1d_env_cfg())
+  assert held.keys() == plain.keys() == set(C.LIFT_JOINTS)
+  for k in plain:
+    assert held[k] == pytest.approx(plain[k] + 2 * 1.5 * 9.81)
+
+
 def test_motion_shards_partition_a_packed_library(tmp_path):
   import json
   from types import SimpleNamespace

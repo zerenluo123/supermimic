@@ -33,6 +33,7 @@ from supermimic.g1d.env_cfg import (
   g1d_env_cfg,
   set_failure_rule,
 )
+from supermimic.g1d.robot import VelocityFeedForwardActuatorCfg
 from supermimic.models import MultiEncoderAE
 from supermimic.representations import create_representation, set_goal_frame_stride
 from supermimic.runners.run_config import load_runner_cfg
@@ -85,13 +86,30 @@ def benchmark_env_cfg(
   num_envs: int,
   plant: dict | None = None,
   wrist_payload: float = 0.0,
+  lift_holds_payload: bool = False,
 ) -> ManagerBasedRlEnvCfg:
   """The play cfg without randomization, the ruler's failure rules, on ``plant``
   (``checkpoint_plant``; default the soft chassis). ``wrist_payload`` (kg): a point
   mass added at each wrist link's center of mass in every env, as PartyMimic's
-  ``--wrist_payload`` (there drawn per env and hidden from the policy)."""
+  ``--wrist_payload`` (there drawn per env and hidden from the policy). The column's
+  gravity feed-forward is the robot's own weight, so the column sinks under the load
+  unless the policy drives it up; ``lift_holds_payload`` adds the load's weight to
+  both slides' feed-forward, a column that holds whatever it carries."""
   cfg = g1d_env_cfg(play=True)
   cfg.events = {}
+  if lift_holds_payload:
+    articulation = cfg.scene.entities["robot"].articulation
+    articulation.actuators = tuple(
+      replace(
+        act,
+        feed_forward={
+          k: f + 2 * wrist_payload * 9.81 for k, f in act.feed_forward.items()
+        },
+      )
+      if isinstance(act, VelocityFeedForwardActuatorCfg)
+      else act
+      for act in articulation.actuators
+    )
   if wrist_payload:
     cfg.events["wrist_payload"] = EventTermCfg(
       mode="startup",
@@ -116,9 +134,12 @@ def make_benchmark_env(
   device: str,
   plant: dict | None = None,
   wrist_payload: float = 0.0,
+  lift_holds_payload: bool = False,
 ) -> ManagerBasedRlEnv:
   """``benchmark_env_cfg``'s env."""
-  cfg = benchmark_env_cfg(motion_file, ruler, num_envs, plant, wrist_payload)
+  cfg = benchmark_env_cfg(
+    motion_file, ruler, num_envs, plant, wrist_payload, lift_holds_payload
+  )
   return ManagerBasedRlEnv(cfg=cfg, device=device)
 
 
