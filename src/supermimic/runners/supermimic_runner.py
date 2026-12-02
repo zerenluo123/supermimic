@@ -117,7 +117,9 @@ class SuperMimicRunnerCfg:
   """G1-D: PartyMimic's hidden wrist payload (``--wrist_payload``), up to this many
   kg at each wrist, drawn once per env (none in a quarter of them); the column
   carries it (``add_wrist_payload``). The world model and the critic read each
-  wrist's load from the sim context, the actor does not. 0: no payload."""
+  wrist's load from the sim context, the actor does not. 0: no payload. Training
+  the G1-D sets 2 unless the command line sets it
+  (``apply_g1d_end_effector_defaults``)."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):
@@ -129,7 +131,8 @@ class SuperMimicRunnerCfg:
   """Weight of PartyMimic's end-effector kernel (``--wrist_kernel``, it trains at
   0.5) in the world-model reward the actor trains on, on the G1-D's palm points
   (``world_tracking_reward``); the simulator's reward leaves it out. Needs the
-  world-frame reward. 0: none."""
+  world-frame reward. 0: none. Training the G1-D on the world-frame reward sets 0.5
+  unless the command line sets it (``apply_g1d_end_effector_defaults``)."""
   goal_frame_stride: int = 5
   """Motion steps between the goal window's 10 frames: 5 (0.1 s apart, 0.9 s
   ahead) as official SuperMimic, 1 for PartyMimic's next 10 frames (0.18 s

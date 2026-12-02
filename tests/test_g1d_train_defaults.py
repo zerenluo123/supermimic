@@ -9,7 +9,11 @@ import pytest
 
 from supermimic.g1d.env_cfg import g1d_env_cfg
 from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
-from supermimic.scripts.train import apply_g1d_defaults, apply_g1d_env_defaults
+from supermimic.scripts.train import (
+  apply_g1d_defaults,
+  apply_g1d_end_effector_defaults,
+  apply_g1d_env_defaults,
+)
 
 
 def test_g1d_defaults_fill_in_proprio_and_history():
@@ -143,3 +147,24 @@ def test_g1d_keeps_an_explicit_plant_and_reward():
   )
   assert not env.actions["joint_pos"].stiff_chassis
   assert not env.commands["motion"].world_reward
+
+
+def test_g1d_defaults_train_the_wrist_payload_and_the_palm_kernel():
+  cfg, env = SuperMimicRunnerCfg(), g1d_env_cfg()
+  apply_g1d_env_defaults(env, [])
+  apply_g1d_end_effector_defaults(cfg, env, [])
+  assert (cfg.g1d_wrist_payload, cfg.wm_palm_kernel) == (2.0, 0.5)
+
+
+def test_g1d_keeps_explicit_end_effector_settings():
+  cfg, env = SuperMimicRunnerCfg(), g1d_env_cfg()
+  apply_g1d_env_defaults(env, [])
+  apply_g1d_end_effector_defaults(
+    cfg, env, ["--runner.g1d-wrist-payload", "0", "--runner.wm_palm_kernel=0"]
+  )
+  assert (cfg.g1d_wrist_payload, cfg.wm_palm_kernel) == (0.0, 0.0)
+  # The palm kernel needs the world-frame reward: off when the command line drops it.
+  cfg, env = SuperMimicRunnerCfg(), g1d_env_cfg()
+  apply_g1d_env_defaults(env, ["--env.commands.motion.world-reward", "False"])
+  apply_g1d_end_effector_defaults(cfg, env, [])
+  assert (cfg.g1d_wrist_payload, cfg.wm_palm_kernel) == (2.0, 0.0)

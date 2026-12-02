@@ -150,6 +150,26 @@ def apply_g1d_env_defaults(env: ManagerBasedRlEnvCfg, args: list[str]) -> None:
     print("[INFO] G1-D reward: every body in the world frame")
 
 
+def apply_g1d_end_effector_defaults(
+  runner: SuperMimicRunnerCfg, env: ManagerBasedRlEnvCfg, args: list[str]
+) -> None:
+  """The G1-D trains PartyMimic's end-effector terms: the hidden wrist payload up
+  to 2 kg (``g1d_wrist_payload``) and, on the world-frame reward, the palm kernel
+  of weight 0.5 (``wm_palm_kernel``), unless the command line sets them. Call after
+  ``apply_g1d_env_defaults``."""
+  if runner.g1d_wrist_payload == 0.0 and not _passed(
+    args, "--runner.g1d-wrist-payload"
+  ):
+    runner.g1d_wrist_payload = 2.0
+  if (
+    runner.wm_palm_kernel == 0.0
+    and env.commands["motion"].world_reward
+    and not _passed(args, "--runner.wm-palm-kernel")
+  ):
+    runner.wm_palm_kernel = 0.5
+    print("[INFO] G1-D world-model reward: palm kernel 0.5")
+
+
 def main() -> None:
   # Parse first argument to choose the task.
   all_tasks = list_tasks()
@@ -202,6 +222,7 @@ def main() -> None:
   if chosen_task.endswith("-G1D"):
     apply_g1d_defaults(args.runner, remaining_args)
     apply_g1d_env_defaults(args.env, remaining_args)
+    apply_g1d_end_effector_defaults(args.runner, args.env, remaining_args)
     apply_reward_rule(args.env)
     apply_failure_rule(args.env)
     # The env draws each episode's mode; the actor trains on it.
