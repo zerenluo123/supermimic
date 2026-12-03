@@ -53,6 +53,7 @@ def main(
   stop_file: Path | None = None,
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
+  hands: str = "dex3",
 ) -> None:
   """``--rulers``: the default training rule (``soft``) by default, ``strict`` the
   other one; ``public`` / ``public_nocol`` (the 0.5 m chassis rule of the old
@@ -64,7 +65,10 @@ def main(
   when it finished) and every checkpoint is evaluated.
   ``--wrist-payload``: kg added at each wrist link's center of mass in every env (the
   policy is not told); score it under its own ``--tag``. ``--lift-holds-payload``:
-  the column's feed-forward carries that load too (``benchmark_env_cfg``)."""
+  the column's feed-forward carries that load too (``benchmark_env_cfg``).
+  ``--hands``: ``sharpa_wave`` puts the simulation platform's Sharpa Wave hands on
+  the robot (``load_spec``; the column then holds them); score it under its own
+  ``--tag``."""
   import mjlab.tasks  # noqa: F401
   import numpy as np
   import torch
@@ -107,6 +111,7 @@ def main(
       plant,
       wrist_payload,
       lift_holds_payload,
+      hands,
     )
     for name in rulers
   }
@@ -182,7 +187,8 @@ def main(
         out = {
           "summary": s,
           "wrist_payload": wrist_payload,
-          "lift_holds_payload": lift_holds_payload,
+          "lift_holds_payload": lift_holds_payload or hands != "dex3",
+          "hands": hands,
           "clips": [asdict(c) for c in clips],
         }
         (ckpt / f"eval_{stem}.json").write_text(json.dumps(out, indent=1))

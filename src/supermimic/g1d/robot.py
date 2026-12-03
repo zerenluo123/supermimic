@@ -40,14 +40,51 @@ from supermimic.g1d import constants as C
 COLLISION_GEOMS = r".*_col_[0-9]+"
 GRAVITY = 9.81  # the column feed-forward's g
 
+# The simulation platform's G1-D with Sharpa Wave hands (asset library
+# Assets/Robots/g1d_sharpa_wave/robot.urdf, release 106) is our G1-D with another
+# hand on the same flange, the palm link's origin. Each hand (35 links, fingers at
+# the mechanical zero) lumped into one rigid body in the palm link's frame.
+SHARPA_WAVE_HANDS = {
+  "left": dict(
+    mass=1.311765,
+    ipos=(0.095893, -0.000796, 0.008722),
+    iquat=(0.657026, 0.750725, 0.042119, -0.054361),
+    inertia=(1.430599e-03, 3.763606e-03, 4.675559e-03),
+  ),
+  "right": dict(
+    mass=1.309765,
+    ipos=(0.089436, 0.000781, 0.008480),
+    iquat=(-0.663690, 0.747955, 0.008601, -0.002364),
+    inertia=(1.453267e-03, 3.320994e-03, 4.252102e-03),
+  ),
+}
+HANDS = ("dex3", "sharpa_wave")
 
-def load_spec(visual_mesh_dir: str | None = None) -> mujoco.MjSpec:
+
+def _use_sharpa_wave_hands(spec: mujoco.MjSpec) -> None:
+  """Replace each Dex3 hand (palm and fingers) with a rigid Sharpa Wave hand."""
+  for side, inertial in SHARPA_WAVE_HANDS.items():
+    palm = spec.body(f"{side}_hand_palm_link")
+    for finger in list(palm.bodies):
+      spec.delete(finger)
+    palm.explicitinertial = True
+    for k, v in inertial.items():
+      setattr(palm, k, v)
+
+
+def load_spec(visual_mesh_dir: str | None = None, hands: str = "dex3") -> mujoco.MjSpec:
   """G1-D spec for simulation: visual geoms (and the meshes only they use), the
   XML floor and light are dropped, so only the small collider meshes ship.
 
   ``visual_mesh_dir`` (a directory with the XML's visual STL meshes, which do not
-  ship) keeps the visual geoms, for viewing; they collide with nothing."""
+  ship) keeps the visual geoms, for viewing; they collide with nothing.
+  ``hands``: ``dex3`` (the XML's) or ``sharpa_wave`` (``SHARPA_WAVE_HANDS``; its
+  Dex3 palm geoms stay)."""
+  if hands not in HANDS:
+    raise ValueError(f"hands {hands!r}: one of {HANDS}")
   spec = mujoco.MjSpec.from_file(str(C.G1D_XML))
+  if hands == "sharpa_wave":
+    _use_sharpa_wave_hands(spec)
   for g in list(spec.geoms):
     if (g.classname.name == "visual" and visual_mesh_dir is None) or g.name == "floor":
       spec.delete(g)
@@ -250,8 +287,12 @@ NO_SELF_COLLISION = CollisionCfg(
 )
 
 
-def get_g1d_robot_cfg(visual_mesh_dir: str | None = None) -> EntityCfg:
-  """``visual_mesh_dir``: see :func:`load_spec` (viewing only)."""
+def get_g1d_robot_cfg(
+  visual_mesh_dir: str | None = None, hands: str = "dex3"
+) -> EntityCfg:
+  """``visual_mesh_dir``, ``hands``: see :func:`load_spec`. The drive gains and
+  column feed-forward are those of the Dex3 G1-D (``drive_params``); with other
+  hands, add ``lift_carries_its_load`` so the column holds their weight."""
   return EntityCfg(
     # mjlab wraps a fixed-base entity in a mocap body at init_state.pos; AGV_link
     # keeps its XML offset (0.1113 m) below it. Unmatched joints default to 0.
@@ -261,7 +302,7 @@ def get_g1d_robot_cfg(visual_mesh_dir: str | None = None) -> EntityCfg:
       joint_vel={".*": 0.0},
     ),
     collisions=(NO_SELF_COLLISION,),
-    spec_fn=functools.partial(load_spec, visual_mesh_dir),
+    spec_fn=functools.partial(load_spec, visual_mesh_dir, hands),
     articulation=EntityArticulationInfoCfg(
       actuators=_actuators(), soft_joint_pos_limit_factor=0.9
     ),

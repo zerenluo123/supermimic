@@ -431,6 +431,50 @@ def test_benchmark_lift_can_hold_the_wrist_payload():
   assert cfg.events["lift_load"].func is lift_carries_its_load
 
 
+def test_sharpa_wave_hands_replace_the_dex3_hands():
+  from supermimic.g1d.robot import SHARPA_WAVE_HANDS, _subtree_ids, load_spec
+
+  dex3 = load_model()
+  sharpa = load_spec(hands="sharpa_wave").compile()
+  d = mujoco.MjData(sharpa)
+  mujoco.mj_forward(sharpa, d)
+  for side, inertial in SHARPA_WAVE_HANDS.items():
+    palm = sharpa.body(f"{side}_hand_palm_link")
+    assert _subtree_ids(sharpa, palm.id) == [palm.id]  # the fingers are gone
+    assert palm.mass[0] == pytest.approx(inertial["mass"])
+    # The hand's center of mass from the wrist yaw link: 13-14 cm out along x.
+    wrist = sharpa.body(f"{side}_wrist_yaw_link").id
+    com = d.xmat[wrist].reshape(3, 3).T @ (d.xipos[palm.id] - d.xpos[wrist])
+    assert 0.13 < com[0] < 0.14 and abs(com[1]) < 0.003
+  # Only the hands differ: same bodies up to the wrists, and the same joints.
+  assert np.array_equal(dex3.body_mass[:19], sharpa.body_mass[:19])
+  assert [dex3.joint(j).name for j in range(dex3.njnt)] == [
+    sharpa.joint(j).name for j in range(sharpa.njnt)
+  ]
+  hand = sum(h["mass"] for h in SHARPA_WAVE_HANDS.values())
+  dex3_hands = sum(
+    dex3.body_mass[_subtree_ids(dex3, dex3.body(f"{s}_hand_palm_link").id)].sum()
+    for s in ("left", "right")
+  )
+  assert sharpa.body_mass.sum() == pytest.approx(
+    dex3.body_mass.sum() - dex3_hands + hand
+  )
+  with pytest.raises(ValueError):
+    load_spec(hands="dex1")
+
+
+def test_benchmark_column_holds_other_hands():
+  from supermimic.g1d.benchmark import RULERS, benchmark_env_cfg
+  from supermimic.g1d.robot import lift_carries_its_load
+
+  cfg = benchmark_env_cfg("clips", RULERS["soft"], 4, hands="sharpa_wave")
+  assert cfg.scene.entities["robot"].spec_fn.args == (None, "sharpa_wave")
+  assert list(cfg.events) == ["lift_load"]
+  assert cfg.events["lift_load"].func is lift_carries_its_load
+  dex3 = benchmark_env_cfg("clips", RULERS["soft"], 4)
+  assert dex3.scene.entities["robot"].spec_fn.args == (None, "dex3")
+
+
 def test_lift_feed_forward_carries_each_envs_mass():
   from types import SimpleNamespace
 

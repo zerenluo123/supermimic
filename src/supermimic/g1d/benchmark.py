@@ -33,7 +33,11 @@ from supermimic.g1d.env_cfg import (
   g1d_env_cfg,
   set_failure_rule,
 )
-from supermimic.g1d.robot import _VelocityFeedForwardActuator, lift_carries_its_load
+from supermimic.g1d.robot import (
+  _VelocityFeedForwardActuator,
+  get_g1d_robot_cfg,
+  lift_carries_its_load,
+)
 from supermimic.models import MultiEncoderAE
 from supermimic.representations import create_representation, set_goal_frame_stride
 from supermimic.runners.run_config import load_runner_cfg
@@ -86,6 +90,7 @@ def benchmark_env_cfg(
   plant: dict | None = None,
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
+  hands: str = "dex3",
 ) -> ManagerBasedRlEnvCfg:
   """The play cfg without randomization, the ruler's failure rules, on ``plant``
   (``checkpoint_plant``; default the soft chassis). ``wrist_payload`` (kg): a point
@@ -93,8 +98,13 @@ def benchmark_env_cfg(
   ``--wrist_payload`` (there drawn per env and hidden from the policy). The column's
   gravity feed-forward is the robot's own weight, so the column sinks under the load
   unless the policy drives it up; ``lift_holds_payload`` re-reads it from the loaded
-  masses (``lift_carries_its_load``), a column that holds whatever it carries."""
+  masses (``lift_carries_its_load``), a column that holds whatever it carries.
+  ``hands``: the robot's hands (``load_spec``); other than the trained Dex3 ones,
+  the column always holds them, as the real lead screw does."""
   cfg = g1d_env_cfg(play=True)
+  if hands != "dex3":
+    cfg.scene.entities["robot"].spec_fn = get_g1d_robot_cfg(hands=hands).spec_fn
+    lift_holds_payload = True
   cfg.events = {}
   if wrist_payload:
     add_wrist_payload(cfg, (wrist_payload, wrist_payload), p_none=0.0)
@@ -116,10 +126,11 @@ def make_benchmark_env(
   plant: dict | None = None,
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
+  hands: str = "dex3",
 ) -> ManagerBasedRlEnv:
   """``benchmark_env_cfg``'s env."""
   cfg = benchmark_env_cfg(
-    motion_file, ruler, num_envs, plant, wrist_payload, lift_holds_payload
+    motion_file, ruler, num_envs, plant, wrist_payload, lift_holds_payload, hands
   )
   return ManagerBasedRlEnv(cfg=cfg, device=device)
 
