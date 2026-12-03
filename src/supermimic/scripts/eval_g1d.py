@@ -53,7 +53,7 @@ def main(
   stop_file: Path | None = None,
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
-  hands: str = "dex3",
+  hands: str = "",
 ) -> None:
   """``--rulers``: the default training rule (``soft``) by default, ``strict`` the
   other one; ``public`` / ``public_nocol`` (the 0.5 m chassis rule of the old
@@ -66,8 +66,9 @@ def main(
   ``--wrist-payload``: kg added at each wrist link's center of mass in every env (the
   policy is not told); score it under its own ``--tag``. ``--lift-holds-payload``:
   the column's feed-forward carries that load too (``benchmark_env_cfg``).
-  ``--hands``: ``sharpa_wave`` puts the simulation platform's Sharpa Wave hands on
-  the robot (``load_spec``; the column then holds them); score it under its own
+  ``--hands``: ``dex3`` or ``sharpa_wave`` (the simulation platform's Sharpa Wave
+  hands, ``load_spec``; the column then holds them); by default those the run
+  trained with (``--runner.g1d-hands``). Score other hands under their own
   ``--tag``."""
   import mjlab.tasks  # noqa: F401
   import numpy as np
@@ -99,9 +100,10 @@ def main(
   if first is None:
     raise SystemExit(f"{run_dir}: no checkpoint with run.json yet")
   plant = checkpoint_plant(first.parent)
+  trained_cfg = json.loads(first.read_text())["runner_cfg"]
   if not modes:
-    trained = json.loads(first.read_text())["runner_cfg"].get("g1d_goal_modes")
-    modes = tuple(trained or ("full",))
+    modes = tuple(trained_cfg.get("g1d_goal_modes") or ("full",))
+  hands = hands or trained_cfg.get("g1d_hands", "dex3")
   envs = {
     name: make_benchmark_env(
       motion_file,

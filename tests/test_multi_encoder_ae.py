@@ -54,6 +54,29 @@ class TestDecoderHistory:
     a2 = actor(obs_td2)
     assert not torch.allclose(a1, a2)
 
+  def test_withheld_obs_dims_are_never_read(self):
+    actor = MultiEncoderAE(
+      obs_dim=OBS_DIM,
+      action_dim=ACTION_DIM,
+      task_specs=make_actor_specs(),
+      slot_mix={"motion": 0.5, "velocity": 0.5},
+      latent_dim=LATENT_DIM,
+      hidden_dims=(32, 32),
+      latent_bc_weight=1.0,
+      history_length=4,
+      withheld_obs_dims=(1,),
+    )
+    obs_td = make_actor_obs(BATCH, history_length=4)
+    obs_td["history"] = torch.randn(BATCH, 4, OBS_DIM)
+    actor.update_normalization(obs_td)
+    a1 = actor(obs_td)
+    moved = obs_td.clone()
+    moved["history"][..., 1] += 5.0
+    assert torch.equal(actor(moved), a1)
+    moved["history"][..., 0] += 5.0
+    assert not torch.allclose(actor(moved), a1)
+    assert "_obs_keep" not in actor.state_dict()  # rebuilt from the run's cfg
+
 
 class TestForwardShape:
   def test_output_shape(self):

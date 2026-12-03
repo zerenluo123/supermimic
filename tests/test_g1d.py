@@ -475,6 +475,55 @@ def test_benchmark_column_holds_other_hands():
   assert dex3.scene.entities["robot"].spec_fn.args == (None, "dex3")
 
 
+def test_training_with_other_hands_lets_the_column_hold_them():
+  from supermimic.g1d.env_cfg import add_wrist_payload, g1d_env_cfg, use_hands
+  from supermimic.g1d.robot import lift_carries_its_load
+
+  cfg = g1d_env_cfg()
+  add_wrist_payload(cfg, (0.0, 2.0))
+  use_hands(cfg, "dex3")
+  assert cfg.scene.entities["robot"].spec_fn.args == (None, "dex3")
+  use_hands(cfg, "sharpa_wave", "meshes")
+  assert cfg.scene.entities["robot"].spec_fn.args == ("meshes", "sharpa_wave")
+  # The column re-reads the masses after every other event.
+  assert list(cfg.events)[-2:] == ["wrist_payload", "lift_load"]
+  assert cfg.events["lift_load"].func is lift_carries_its_load
+
+
+def test_actor_can_withhold_the_column_velocity():
+  from types import SimpleNamespace
+
+  from supermimic.g1d.env_cfg import g1d_env_cfg
+  from supermimic.representations import StateRepresentation
+  from supermimic.runners.supermimic_runner import (
+    SuperMimicRunnerCfg,
+    withheld_obs_dims,
+  )
+
+  cfg = SuperMimicRunnerCfg(representation="g1d", actor_obs="proprio")
+  rep = SimpleNamespace(
+    proprio_term_widths=lambda n: StateRepresentation.proprio_term_widths(
+      SimpleNamespace(num_joints=C.NJ), n
+    )
+  )
+  assert withheld_obs_dims(cfg, rep, C.ACT_DIM) == ()
+  cfg.g1d_actor_column_vel = False
+  (dim,) = withheld_obs_dims(cfg, rep, C.ACT_DIM)
+  # The env's actor group in order: gravity 3, angular velocity 3, joints, velocities.
+  terms = list(g1d_env_cfg().observations["actor"].terms)
+  assert terms == [
+    "projected_gravity",
+    "base_ang_vel",
+    "joint_pos",
+    "joint_vel",
+    "actions",
+  ]
+  assert dim == 3 + 3 + C.NJ + C.STATE_JOINTS.index(C.COLUMN) == 23
+  cfg.representation = "gencoord"
+  with pytest.raises(ValueError):
+    withheld_obs_dims(cfg, rep, C.ACT_DIM)
+
+
 def test_lift_feed_forward_carries_each_envs_mass():
   from types import SimpleNamespace
 

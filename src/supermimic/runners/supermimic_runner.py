@@ -16,6 +16,7 @@ import wandb
 from tensordict import TensorDict
 
 from supermimic.envs.world_model_env import WorldModelEnv, sample_start
+from supermimic.g1d import constants as G1D
 from supermimic.learners.policy_learner import (
   ActorCriticPolicyLearner,
   ActorCriticPolicyLearnerCfg,
@@ -120,6 +121,16 @@ class SuperMimicRunnerCfg:
   wrist's load from the sim context, the actor does not. 0: no payload. Training
   the G1-D sets 2 unless the command line sets it
   (``apply_g1d_end_effector_defaults``)."""
+  g1d_hands: Literal["dex3", "sharpa_wave"] = "dex3"
+  """G1-D hands (``load_spec``): the XML's Dex3 ones, or the simulation platform's
+  Sharpa Wave hands, each a rigid 1.31 kg body on the same flange that the column
+  holds (``use_hands``)."""
+  g1d_actor_column_vel: bool = True
+  """G1-D: the actor reads the column velocity (one dim of its proprio joint
+  velocities). False withholds it (``MultiEncoderAE.withheld_obs_dims``): the
+  simulation platform's PhysX reads the loaded column's velocity about 20 mm/s high
+  at rest, and the real G1-D reports the column height only. The world model and
+  the critic still read it."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):
@@ -294,7 +305,22 @@ def build_actor(
     hidden_dims=cfg.actor_hidden_dims,
     latent_bc_weight=cfg.latent_bc_weight,
     history_length=cfg.history_length,
+    withheld_obs_dims=withheld_obs_dims(cfg, representation, wm.num_actions),
   ).to(device)
+
+
+def withheld_obs_dims(
+  cfg: SuperMimicRunnerCfg, representation: StateRepresentation, num_actions: int
+) -> tuple[int, ...]:
+  """The actor's proprio dims it does not read: the G1-D column velocity, the
+  first of the joint velocities (``C.STATE_JOINTS``), unless
+  ``g1d_actor_column_vel``."""
+  if cfg.g1d_actor_column_vel:
+    return ()
+  if cfg.representation != "g1d" or cfg.actor_obs != "proprio":
+    raise ValueError("g1d_actor_column_vel=False needs the G1-D proprio actor")
+  widths = representation.proprio_term_widths(num_actions)
+  return (sum(widths[:3]) + G1D.STATE_JOINTS.index(G1D.COLUMN),)
 
 
 def load_wandb_checkpoint(wandb_run_path: str, wm: WorldModel, device: str) -> None:

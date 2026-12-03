@@ -19,7 +19,7 @@ from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.utils.torch import configure_torch_backends
 
 import supermimic.tasks  # noqa: F401
-from supermimic.g1d.env_cfg import add_wrist_payload
+from supermimic.g1d.env_cfg import add_wrist_payload, use_hands
 from supermimic.g1d.robot import get_g1d_robot_cfg
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
@@ -108,6 +108,7 @@ def play(task_id: str, cfg: PlayConfig) -> None:
     env_cfg.commands["motion"].viz.ghost_color = (0.1, 0.85, 0.2, 0.6)
     if cfg.visual_mesh_dir is not None:
       env_cfg.scene.entities["robot"] = get_g1d_robot_cfg(cfg.visual_mesh_dir)
+    use_hands(env_cfg, runner_cfg.g1d_hands, cfg.visual_mesh_dir)
     if cfg.checkpoint_dir is not None:  # the chassis model it trained on
       plant = run_info.get("plant", {"chassis": "soft"})
       env_cfg.actions["joint_pos"].stiff_chassis = plant["chassis"] == "stiff"

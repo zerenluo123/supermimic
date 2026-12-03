@@ -135,6 +135,10 @@ class MultiEncoderAE(nn.Module):
 
   A goal in parts is ScaleBFM's masked goal: the encoder reads the normalized goal
   with each withheld part zeroed, then the mode's bits.
+
+  ``withheld_obs_dims``: obs dims the decoder never reads (zeroed after the
+  normalizer in every history frame), a sensor the deployed robot lacks or whose
+  reading is not trusted.
   """
 
   def __init__(
@@ -147,6 +151,7 @@ class MultiEncoderAE(nn.Module):
     hidden_dims: tuple[int, ...],
     latent_bc_weight: float,
     history_length: int,
+    withheld_obs_dims: tuple[int, ...] = (),
   ):
     super().__init__()
     if not task_specs:
@@ -163,6 +168,9 @@ class MultiEncoderAE(nn.Module):
     self._aux_loss = torch.zeros(0)
 
     self.obs_normalizer = _CudaGraphNormalization(obs_dim)
+    keep = torch.ones(obs_dim)
+    keep[list(withheld_obs_dims)] = 0.0
+    self.register_buffer("_obs_keep", keep, persistent=False)
     self.goal_normalizers = nn.ModuleDict(
       {ts.name: _CudaGraphNormalization(ts.goal_dim) for ts in task_specs}
     )
@@ -245,7 +253,7 @@ class MultiEncoderAE(nn.Module):
     self._aux_loss = self._compute_aux_loss(obs_td, slots)
 
     z = torch.cat([torch.tanh(eo) for eo in enc_outs], dim=0)
-    history_n = self.obs_normalizer(obs_td["history"])
+    history_n = self.obs_normalizer(obs_td["history"]) * self._obs_keep
     return self.decoder(torch.cat([z, history_n.flatten(start_dim=1)], dim=-1))
 
   def _compute_aux_loss(

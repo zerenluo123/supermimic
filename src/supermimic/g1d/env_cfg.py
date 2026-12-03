@@ -1192,6 +1192,21 @@ def add_wrist_payload(
   cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
 
 
+def use_hands(
+  cfg: ManagerBasedRlEnvCfg, hands: str, visual_mesh_dir: str | None = None
+) -> None:
+  """Put ``hands`` on the robot (``load_spec``, with ``visual_mesh_dir``'s visual
+  geoms if given). Other than the Dex3 ones the column holds them, as the real lead
+  screw does (``lift_carries_its_load``, moved after every other event so it reads
+  the final masses)."""
+  if hands == "dex3":
+    return
+  spec_fn = get_g1d_robot_cfg(visual_mesh_dir, hands).spec_fn
+  cfg.scene.entities["robot"].spec_fn = spec_fn
+  cfg.events.pop("lift_load", None)
+  cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
+
+
 def g1d_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   """G1-D tracking with GenCoord's observation groups (``actor``, ``full_state``,
   ``goal``) and the three DR events the sim context reads."""
