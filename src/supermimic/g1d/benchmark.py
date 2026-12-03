@@ -196,16 +196,18 @@ def run_benchmark(
   history_length: int,
   env: ManagerBasedRlEnv,
   goal_mode: str = "full",
+  max_clips: int | None = None,
 ) -> tuple[list[ClipResult], dict]:
   """``goal_mode``: the parts of its goal the actor is given (``C.GOAL_MODES``), for
-  an actor trained on modes; an actor trained on the whole goal reads them all."""
+  an actor trained on modes; an actor trained on the whole goal reads them all.
+  ``max_clips``: only the first clips."""
   device = env.device
   cmd: G1DMotionCommand = env.command_manager.get_term("motion")  # type: ignore[assignment]
   cmd.set_goal_modes({goal_mode: 1.0})  # every env's at its first reset below
   motion = cmd.motion
   ends = motion.motion_ends
   starts = torch.cat([ends.new_zeros(1), ends[:-1]])
-  n_clips, num_envs = ends.numel(), env.num_envs
+  n_clips, num_envs = min(ends.numel(), max_clips or ends.numel()), env.num_envs
   current = torch.arange(num_envs, device=device)
   nxt = current + num_envs
   cmd.forced_frames = starts[current.clamp(max=n_clips - 1)]
