@@ -42,6 +42,21 @@ uv run src/supermimic/scripts/play.py \
   <TASK_ID> --wandb-path <RUN_PATH>
 ```
 
+## G1-D training recipes
+
+`train.py SuperMimic-GenCoord-G1D` with no recipe flags trains the current
+default recipe. Each earlier default is tagged; check out its tag and run the same
+command to retrain it.
+
+| Tag | Default recipe | Reference run |
+|---|---|---|
+| `g1d-v0.1.0` | Dex3 hands; the actor reads the column velocity; hidden wrist payload up to 2 kg; palm kernel 0.5 | job 26325, step 70k (code 236b744, the same recipe set by flags) |
+| `g1d-v0.2.0` | as `g1d-v0.1.0`, on the simulation platform's Sharpa Wave hands, with an actor that does not read the column velocity | job 32053, step 70k (code 644a57b, the same recipe set by flags) |
+
+On a later tag, `--runner.g1d-hands dex3 --runner.g1d-actor-column-vel True`
+trains the `g1d-v0.1.0` recipe again. Saved checkpoints always load with the
+settings they were trained with.
+
 ## G1-D offline replay
 
 Record a kept checkpoint once, in parallel on a GPU (no rendering):

@@ -124,13 +124,15 @@ class SuperMimicRunnerCfg:
   g1d_hands: Literal["dex3", "sharpa_wave"] = "dex3"
   """G1-D hands (``load_spec``): the XML's Dex3 ones, or the simulation platform's
   Sharpa Wave hands, each a rigid 1.31 kg body on the same flange that the column
-  holds (``use_hands``)."""
+  holds (``use_hands``). Training the G1-D sets ``sharpa_wave`` unless the command
+  line sets it (``apply_g1d_defaults``); runs saved before then trained on Dex3."""
   g1d_actor_column_vel: bool = True
   """G1-D: the actor reads the column velocity (one dim of its proprio joint
   velocities). False withholds it (``MultiEncoderAE.withheld_obs_dims``): the
   simulation platform's PhysX reads the loaded column's velocity about 20 mm/s high
   at rest, and the real G1-D reports the column height only. The world model and
-  the critic still read it."""
+  the critic still read it. Training the G1-D sets False unless the command line
+  sets it (``apply_g1d_defaults``); runs saved before then read it."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):

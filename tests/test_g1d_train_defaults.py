@@ -1,7 +1,8 @@
 """The G1-D trains on proprio with a 10-frame history, the planar diff-drive chassis,
 narrow reward kernels, an averaged actor, the next 10 goal frames, ScaleBFM's robot-frame
-goal in the full / three-point modes, a critic that reads the URR keypoints, the stiff
-chassis and the world-frame reward unless told otherwise."""
+goal in the full / three-point modes, a critic that reads the URR keypoints, the
+simulation platform's Sharpa Wave hands and an actor without the column velocity, the
+stiff chassis and the world-frame reward unless told otherwise."""
 
 from __future__ import annotations
 
@@ -62,6 +63,25 @@ def test_g1d_keeps_an_explicit_chassis_choice(args, expected):
   cfg = SuperMimicRunnerCfg()  # tyro has parsed the explicit False into the cfg
   apply_g1d_defaults(cfg, args)
   assert (cfg.g1d_planar_chassis, cfg.g1d_diff_drive) == expected
+
+
+def test_g1d_defaults_train_the_platform_robot():
+  cfg = SuperMimicRunnerCfg()
+  apply_g1d_defaults(cfg, [])
+  assert (cfg.g1d_hands, cfg.g1d_actor_column_vel) == ("sharpa_wave", False)
+
+
+@pytest.mark.parametrize(
+  "args",
+  [
+    ["--runner.g1d-hands", "dex3", "--runner.g1d-actor-column-vel", "True"],
+    ["--runner.g1d_hands=dex3", "--runner.g1d_actor_column_vel=True"],
+  ],
+)
+def test_g1d_keeps_explicit_dex3_hands_and_column_velocity(args):
+  cfg = SuperMimicRunnerCfg()  # tyro has parsed the explicit values into the cfg
+  apply_g1d_defaults(cfg, args)
+  assert (cfg.g1d_hands, cfg.g1d_actor_column_vel) == ("dex3", True)
 
 
 def test_g1d_defaults_turn_on_the_narrow_kernels_and_the_actor_ema():

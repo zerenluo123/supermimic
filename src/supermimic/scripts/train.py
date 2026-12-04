@@ -75,6 +75,8 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   in two modes, whole body 0.6 and three points 0.4 (``g1d_goal_modes``); the critic
   also reads the URR keypoints (``g1d_critic_urr``), computed on use rather than
   tabulated (``g1d_urr_table`` False), as a 1349 h library's table does not fit.
+  It is the simulation platform's robot: Sharpa Wave hands (``g1d_hands``) and an
+  actor that does not read the column velocity (``g1d_actor_column_vel`` False).
   Fills in what the command line leaves at the G1 defaults and refuses
   ``--runner.actor-obs rep_state``."""
   if runner.representation == "gencoord":
@@ -130,6 +132,13 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   if runner.g1d_urr_table and not _passed(args, "--runner.g1d-urr-table"):
     runner.g1d_urr_table = False
     print("[INFO] G1-D URR keypoints: computed on use")
+  if runner.g1d_hands == "dex3" and not _passed(args, "--runner.g1d-hands"):
+    runner.g1d_hands = "sharpa_wave"
+  if runner.g1d_actor_column_vel and not _passed(
+    args, "--runner.g1d-actor-column-vel"
+  ):
+    runner.g1d_actor_column_vel = False
+    print("[INFO] G1-D actor: without the column velocity")
 
 
 def apply_g1d_env_defaults(env: ManagerBasedRlEnvCfg, args: list[str]) -> None:

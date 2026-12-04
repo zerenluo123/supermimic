@@ -67,6 +67,23 @@ def test_missing_changed_default_takes_the_value_trained_with(capsys):
   assert load_runner_cfg({"runner_cfg": raw}) == SuperMimicRunnerCfg()
 
 
+def test_runs_saved_before_the_platform_robot_load_dex3_with_column_velocity():
+  """G1-D runs saved before the hands and the column-velocity switch existed (26325)
+  trained on Dex3 hands with an actor that reads the column velocity."""
+  raw = _serialized(SuperMimicRunnerCfg(representation="g1d"))
+  del raw["g1d_hands"], raw["g1d_actor_column_vel"]
+  cfg = load_runner_cfg({"runner_cfg": raw})
+  assert (cfg.g1d_hands, cfg.g1d_actor_column_vel) == ("dex3", True)
+  # Saved, they are kept.
+  raw = _serialized(
+    SuperMimicRunnerCfg(
+      representation="g1d", g1d_hands="sharpa_wave", g1d_actor_column_vel=False
+    )
+  )
+  cfg = load_runner_cfg({"runner_cfg": raw})
+  assert (cfg.g1d_hands, cfg.g1d_actor_column_vel) == ("sharpa_wave", False)
+
+
 def test_missing_runner_cfg_raises():
   with pytest.raises(ValueError, match="runner_cfg"):
     load_runner_cfg({})

@@ -9,8 +9,15 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
 
 # Defaults that changed since runs began saving them, by representation: what a
-# run saved before the field existed was trained with.
-_OLD_DEFAULTS = {"g1d": {"g1d_urr_body_point": "chest"}}
+# run saved before the field existed was trained with. G1-D training defaults to
+# the Sharpa Wave hands and no actor column velocity (``apply_g1d_defaults``).
+_OLD_DEFAULTS = {
+  "g1d": {
+    "g1d_urr_body_point": "chest",
+    "g1d_hands": "dex3",
+    "g1d_actor_column_vel": True,
+  }
+}
 
 
 def load_runner_cfg(run_config: dict[str, Any]) -> SuperMimicRunnerCfg:
