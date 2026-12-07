@@ -463,6 +463,26 @@ def test_sharpa_wave_hands_replace_the_dex3_hands():
     load_spec(hands="dex1")
 
 
+def test_wuji_glove_hands_are_about_as_heavy_as_dex3_and_reach_further():
+  from supermimic.g1d.robot import WUJI_GLOVE_HANDS, _subtree_ids, load_spec
+
+  dex3 = load_model()
+  wuji = load_spec(hands="wuji_glove").compile()
+  d = mujoco.MjData(wuji)
+  mujoco.mj_forward(wuji, d)
+  for side, inertial in WUJI_GLOVE_HANDS.items():
+    palm = wuji.body(f"{side}_hand_palm_link")
+    assert _subtree_ids(wuji, palm.id) == [palm.id]
+    dex3_hand = dex3.body_mass[_subtree_ids(dex3, dex3.body(palm.name).id)].sum()
+    assert palm.mass[0] == pytest.approx(inertial["mass"])
+    assert abs(palm.mass[0] - dex3_hand) < 0.05
+    # The center of mass about 14 cm out from the wrist yaw link, past Dex3's 11 cm.
+    wrist = wuji.body(f"{side}_wrist_yaw_link").id
+    com = d.xmat[wrist].reshape(3, 3).T @ (d.xipos[palm.id] - d.xpos[wrist])
+    assert 0.14 < com[0] < 0.15 and abs(com[1]) < 0.005
+  assert np.array_equal(dex3.body_mass[:19], wuji.body_mass[:19])
+
+
 def test_benchmark_column_holds_other_hands():
   from supermimic.g1d.benchmark import RULERS, benchmark_env_cfg
   from supermimic.g1d.robot import lift_carries_its_load

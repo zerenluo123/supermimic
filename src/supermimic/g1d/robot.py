@@ -58,12 +58,31 @@ SHARPA_WAVE_HANDS = {
     inertia=(1.453267e-03, 3.320994e-03, 4.252102e-03),
   ),
 }
-HANDS = ("dex3", "sharpa_wave")
+# The final G1-D with Wuji Hand 2.1 hands in gloves (Assets/Robots/
+# g1d_wuji_hand2_1_with_glove/robot.urdf, release 121), the same G1-D otherwise. Each
+# hand and its bridge flange (44 links, mounted 13 mm past the palm link's origin)
+# lumped as the Sharpa Wave ones.
+WUJI_GLOVE_HANDS = {
+  "left": dict(
+    mass=0.733800,
+    ipos=(0.101833, 0.001431, 0.006539),
+    iquat=(0.750535, -0.657991, 0.013274, 0.059738),
+    inertia=(8.150120e-04, 2.031463e-03, 2.727679e-03),
+  ),
+  "right": dict(
+    mass=0.733800,
+    ipos=(0.101834, -0.001431, 0.006539),
+    iquat=(0.750533, 0.657993, 0.013277, -0.059741),
+    inertia=(8.150058e-04, 2.031412e-03, 2.727619e-03),
+  ),
+}
+RIGID_HANDS = {"sharpa_wave": SHARPA_WAVE_HANDS, "wuji_glove": WUJI_GLOVE_HANDS}
+HANDS = ("dex3", *RIGID_HANDS)
 
 
-def _use_sharpa_wave_hands(spec: mujoco.MjSpec) -> None:
-  """Replace each Dex3 hand (palm and fingers) with a rigid Sharpa Wave hand."""
-  for side, inertial in SHARPA_WAVE_HANDS.items():
+def _use_rigid_hands(spec: mujoco.MjSpec, hands: dict[str, dict]) -> None:
+  """Replace each Dex3 hand (palm and fingers) with one rigid body of ``hands``."""
+  for side, inertial in hands.items():
     palm = spec.body(f"{side}_hand_palm_link")
     for finger in list(palm.bodies):
       spec.delete(finger)
@@ -78,13 +97,13 @@ def load_spec(visual_mesh_dir: str | None = None, hands: str = "dex3") -> mujoco
 
   ``visual_mesh_dir`` (a directory with the XML's visual STL meshes, which do not
   ship) keeps the visual geoms, for viewing; they collide with nothing.
-  ``hands``: ``dex3`` (the XML's) or ``sharpa_wave`` (``SHARPA_WAVE_HANDS``; its
-  Dex3 palm geoms stay)."""
+  ``hands``: ``dex3`` (the XML's), ``sharpa_wave`` (``SHARPA_WAVE_HANDS``) or
+  ``wuji_glove`` (``WUJI_GLOVE_HANDS``); the rigid hands keep the Dex3 palm geoms."""
   if hands not in HANDS:
     raise ValueError(f"hands {hands!r}: one of {HANDS}")
   spec = mujoco.MjSpec.from_file(str(C.G1D_XML))
-  if hands == "sharpa_wave":
-    _use_sharpa_wave_hands(spec)
+  if hands in RIGID_HANDS:
+    _use_rigid_hands(spec, RIGID_HANDS[hands])
   for g in list(spec.geoms):
     if (g.classname.name == "visual" and visual_mesh_dir is None) or g.name == "floor":
       spec.delete(g)

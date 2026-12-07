@@ -66,10 +66,10 @@ def main(
   ``--wrist-payload``: kg added at each wrist link's center of mass in every env (the
   policy is not told); score it under its own ``--tag``. ``--lift-holds-payload``:
   the column's feed-forward carries that load too (``benchmark_env_cfg``).
-  ``--hands``: ``dex3`` or ``sharpa_wave`` (the simulation platform's Sharpa Wave
-  hands, ``load_spec``; the column then holds them); by default those the run
-  trained with (``--runner.g1d-hands``). Score other hands under their own
-  ``--tag``."""
+  ``--hands``: ``dex3``, ``sharpa_wave`` or ``wuji_glove`` (the simulation
+  platform's Sharpa Wave or gloved Wuji hands, ``load_spec``; the column then holds
+  them); by default those the run trained with (``--runner.g1d-hands``). Score
+  other hands under their own ``--tag``."""
   import mjlab.tasks  # noqa: F401
   import numpy as np
   import torch
