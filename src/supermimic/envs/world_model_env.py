@@ -202,12 +202,12 @@ class WorldModelEnv:
     """Compute the reference body state at ``motion_times`` and rebuild goals."""
     self._ref_body_state = self.motion.body_state(self.motion_times)
     self._wm_goal_obs, actor_goal = self.representation.compute_wm_goal(
-      self.motion, self.motion_times, self.aux_state, self.rep_state
+      self.motion, self.motion_times, self.aux_state, self.rep_state, self.sim_ctx
     )
     self._task_goal_obs = {"motion": actor_goal}
     for ts in self.task_specs[1:]:
       self._task_goal_obs[ts.name] = ts.extract_training_goal(
-        self.motion, self.motion_times, self.aux_state, self.rep_state
+        self.motion, self.motion_times, self.aux_state, self.rep_state, self.sim_ctx
       )
 
   def _warmstart_past_sensors(self, batch: TensorDict) -> torch.Tensor:

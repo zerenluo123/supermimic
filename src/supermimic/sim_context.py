@@ -208,6 +208,21 @@ class ChassisResponseSpec(SimContextSpec):
     return torch.cat([term.delay.float(), term.accel, term.decel], -1)
 
 
+class OdometryDelaySpec(SimContextSpec):
+  """The G1-D's odometry delay of the episode (the ``odometry_delay`` event), in
+  control steps: how old the pose the actor's goal is built from is."""
+
+  name = "odometry_delay"
+  dim = 1
+
+  def bind(self, env: ManagerBasedRlEnv) -> list[tuple[float, float]]:
+    lo, hi = env.cfg.events[self.name].params["steps"]
+    return [(float(lo), float(hi))]
+
+  def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    return env.command_manager.get_term("motion").odometry_delay.unsqueeze(-1)
+
+
 class SimContext(nn.Module):
   def __init__(self, specs: list[SimContextSpec], ranges: list[tuple[float, float]]):
     super().__init__()
@@ -229,6 +244,7 @@ class SimContext(nn.Module):
       EncoderBiasSpec,
       WristPayloadSpec,
       ChassisResponseSpec,
+      OdometryDelaySpec,
     )
     specs = [c() for c in candidates if c.name in env.cfg.events]
     if not specs:

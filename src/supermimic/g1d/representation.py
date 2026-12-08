@@ -111,6 +111,8 @@ class G1DRepresentation(GenCoordRepresentation):
     urr_body_point: str = "waist",
     goal_modes: bool = False,
     diff_drive: bool = False,
+    odometry_delay: tuple[int, int] | None = None,
+    goal_noise: float = 0.0,
   ):
     """``actor_goal``: per window frame the reference joints and their velocities
     (``"joints"``), the reference URR keypoint pose in that frame's reference
@@ -131,7 +133,13 @@ class G1DRepresentation(GenCoordRepresentation):
     (``actor_goal_parts``) that each episode's mode gives or withholds.
     ``diff_drive`` (with ``planar_chassis``): the imagined chassis also never moves
     sideways in its own frame, as the plant's differential drive
-    (``apply_prediction``)."""
+    (``apply_prediction``). ``odometry_delay`` (with ``chassis_window``): the actor's
+    goal comes from the robot's pose that many control steps ago, each episode's
+    count from the sim context (``use_odometry_delay``), the range's middle without
+    one (``_odometry_pose``). ``goal_noise`` (robot-frame goals): while
+    ``actor_goal_noise``, uniform noise of this half-width on every entry of the
+    actor's goal, as ScaleBFM's actor reads its targets; the world model and the
+    critic read the clean ``wm_goal``."""
     super().__init__(C.NJ, torch.tensor(default_state_q(), device=device))
     if actor_goal not in ACTOR_GOALS:
       raise ValueError(f"actor_goal is one of {ACTOR_GOALS}, not {actor_goal!r}")
@@ -141,6 +149,13 @@ class G1DRepresentation(GenCoordRepresentation):
       raise ValueError(f"goal_modes need a robot-frame actor_goal {ROBOT_FRAME_GOALS}")
     if diff_drive and not planar_chassis:
       raise ValueError("diff_drive needs planar_chassis")
+    if odometry_delay is not None and not chassis_window:
+      raise ValueError("odometry_delay needs chassis_window")
+    if goal_noise > 0 and actor_goal not in ROBOT_FRAME_GOALS:
+      raise ValueError(f"goal_noise needs a robot-frame actor_goal {ROBOT_FRAME_GOALS}")
+    self.odometry_delay = odometry_delay
+    self.goal_noise = goal_noise
+    self._odometry_delay: tuple[slice, SimContext] | None = None
     self._encoder_bias: tuple[slice, SimContext] | None = None
     self.actor_goal = actor_goal
     self.critic_urr = critic_urr
@@ -170,6 +185,8 @@ class G1DRepresentation(GenCoordRepresentation):
     self._lift_cols, self._upper_cols = jm.lift, jm.upper
     columns = sim_context.find("encoder_bias")
     self._encoder_bias = None if columns is None else (columns, sim_context)
+    columns = sim_context.find("odometry_delay")
+    self._odometry_delay = None if columns is None else (columns, sim_context)
     terms = env.cfg.terminations
     # A rule the env leaves out never fails: its error over an infinite threshold is 0.
     self._failure_thresholds = torch.tensor(
@@ -313,6 +330,7 @@ class G1DRepresentation(GenCoordRepresentation):
     motion_times: torch.Tensor,
     aux_state: torch.Tensor,
     rep_state: torch.Tensor | None = None,
+    sim_ctx: torch.Tensor | None = None,
   ) -> tuple[torch.Tensor, torch.Tensor]:
     """GenCoord's goal with the reference chassis position at ``motion_times`` in
     the robot root frame appended to the content (the goal group's
@@ -322,7 +340,9 @@ class G1DRepresentation(GenCoordRepresentation):
     the actor's chassis part is the whole window's ``[rel_pos, rel_ori]`` from a
     noised robot pose in place of ``[anchor_pos, rel_ori]``, and ``wm_goal`` keeps
     a clean ``anchor_pos``. The robot-frame goals (``ROBOT_FRAME_GOALS``) are the
-    whole actor goal and read the robot's own joints from ``rep_state``."""
+    whole actor goal and read the robot's own joints from ``rep_state``. With
+    ``odometry_delay`` the actor's robot pose is the delayed one (``sim_ctx`` holds
+    each episode's delay)."""
     window = motion_goal_window(motion, motion_times)
     target_pos, target_quat = motion_anchor_window(motion, motion_times)
     root_pos, root_quat = aux_state[..., :3], aux_state[..., 3:7]
@@ -334,6 +354,10 @@ class G1DRepresentation(GenCoordRepresentation):
     rel_part = wm_goal[..., -rel:]
     if self.chassis_window:
       # Odometry errs on the robot's own pose, so every frame's target moves with it.
+      if self.odometry_delay is not None:
+        root_pos, root_quat = self._odometry_pose(
+          root_pos, root_quat, rep_state, sim_ctx
+        )
       if self.actor_goal_noise:
         root_pos, root_quat = _odometry_noise(root_pos, root_quat)
       chassis = torch.cat(
@@ -349,9 +373,13 @@ class G1DRepresentation(GenCoordRepresentation):
     if self.actor_goal in ROBOT_FRAME_GOALS:
       if rep_state is None:
         raise ValueError(f"actor_goal {self.actor_goal!r} needs the robot's rep_state")
-      return wm_goal, self._robot_frame_goal(
+      actor_goal = self._robot_frame_goal(
         motion, motion_times, root_pos, root_quat, target_pos, target_quat, rep_state
       )
+      if self.actor_goal_noise and self.goal_noise > 0:
+        noise = (torch.rand_like(actor_goal) * 2 - 1) * self.goal_noise
+        actor_goal = actor_goal + noise
+      return wm_goal, actor_goal
     content = window
     if self.actor_goal == "urr":
       idx = goal_window_indices(motion, motion_times)
@@ -359,6 +387,38 @@ class G1DRepresentation(GenCoordRepresentation):
       content = urr.reshape(idx.shape[0], -1)
     actor_goal = torch.cat([content, chassis], dim=-1)
     return wm_goal, actor_goal
+
+  def _odometry_pose(
+    self,
+    root_pos: torch.Tensor,
+    root_quat: torch.Tensor,
+    rep_state: torch.Tensor | None,
+    sim_ctx: torch.Tensor | None,
+  ) -> tuple[torch.Tensor, torch.Tensor]:
+    """The robot's pose ``odometry_delay`` control steps ago, as late odometry
+    reports it: traced back along the chassis's current twist (forward speed, yaw
+    rate), turning through the half-way heading. Its accelerations are limited
+    (``SYSID_ACCEL`` / ``SYSID_DECEL``), so over 0.1 s this is the true past pose to
+    about 1 cm and 0.03 rad. The delay is each episode's from ``sim_ctx``, without one
+    (evaluation) the middle of the range."""
+    if rep_state is None:
+      raise ValueError("odometry_delay needs the robot's rep_state (its twist)")
+    if sim_ctx is not None and self._odometry_delay is not None:
+      columns, sim_context = self._odometry_delay
+      steps = sim_context.denormalize(sim_ctx, columns)[..., 0].round()
+    else:
+      steps = root_pos.new_full(
+        root_pos.shape[:-1], round(sum(self.odometry_delay) / 2)
+      )
+    lag = steps * self.dt
+    _, _, v_b, w_b, _, _ = decompose_rep_state(rep_state)
+    turn = w_b[..., 2] * lag
+    halfway = quat_mul(yaw_quat_from_angle(-0.5 * turn), root_quat)
+    travel = quat_apply(halfway, v_b) * lag.unsqueeze(-1)
+    past_pos = root_pos - torch.cat(
+      [travel[..., :2], torch.zeros_like(travel[..., 2:])], -1
+    )
+    return past_pos, quat_mul(yaw_quat_from_angle(-turn), root_quat)
 
   def _robot_frame_goal(
     self,

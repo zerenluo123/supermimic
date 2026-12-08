@@ -54,6 +54,7 @@ def main(
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
   hands: str = "",
+  self_collision: str = "",
 ) -> None:
   """``--rulers``: the default training rule (``soft``) by default, ``strict`` the
   other one; ``public`` / ``public_nocol`` (the 0.5 m chassis rule of the old
@@ -69,7 +70,9 @@ def main(
   ``--hands``: ``dex3``, ``sharpa_wave`` or ``wuji_glove`` (the simulation
   platform's Sharpa Wave or gloved Wuji hands, ``load_spec``; the column then holds
   them); by default those the run trained with (``--runner.g1d-hands``). Score
-  other hands under their own ``--tag``."""
+  other hands under their own ``--tag``. ``--self-collision``: ``on`` or ``off``
+  whatever the run trained with (``benchmark_env_cfg``); by default the run's own.
+  Score it under its own ``--tag``."""
   import mjlab.tasks  # noqa: F401
   import numpy as np
   import torch
@@ -104,6 +107,9 @@ def main(
   if not modes:
     modes = tuple(trained_cfg.get("g1d_goal_modes") or ("full",))
   hands = hands or trained_cfg.get("g1d_hands", "dex3")
+  if self_collision not in ("", "on", "off"):
+    raise SystemExit(f"--self-collision is on or off, not {self_collision!r}")
+  collide = None if not self_collision else self_collision == "on"
   envs = {
     name: make_benchmark_env(
       motion_file,
@@ -114,6 +120,7 @@ def main(
       wrist_payload,
       lift_holds_payload,
       hands,
+      collide,
     )
     for name in rulers
   }
@@ -191,6 +198,9 @@ def main(
           "wrist_payload": wrist_payload,
           "lift_holds_payload": lift_holds_payload or hands != "dex3",
           "hands": hands,
+          "self_collision": bool(plant.get("self_collision"))
+          if collide is None
+          else collide,
           "clips": [asdict(c) for c in clips],
         }
         (ckpt / f"eval_{stem}.json").write_text(json.dumps(out, indent=1))

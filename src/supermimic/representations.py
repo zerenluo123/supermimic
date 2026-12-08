@@ -69,6 +69,8 @@ def create_representation(
   g1d_urr_body_point: str = "waist",
   g1d_goal_modes: bool = False,
   g1d_diff_drive: bool = False,
+  g1d_odometry_delay: tuple[int, int] | None = None,
+  g1d_goal_noise: float = 0.0,
   reward_std_scale: float = 1.0,
   reward_palm_kernel: float = 0.0,
 ) -> StateRepresentation:
@@ -81,12 +83,14 @@ def create_representation(
     or g1d_urr_body_point != "waist"
     or g1d_goal_modes
     or g1d_diff_drive
+    or g1d_odometry_delay is not None
+    or g1d_goal_noise
     or reward_palm_kernel
   ):
     raise ValueError(
       "g1d_actor_goal / g1d_critic_urr / g1d_chassis_window / g1d_planar_chassis "
-      "/ g1d_urr_body_point / g1d_goal_modes / g1d_diff_drive / wm_palm_kernel "
-      "apply to the g1d representation"
+      "/ g1d_urr_body_point / g1d_goal_modes / g1d_diff_drive / g1d_odometry_delay "
+      "/ g1d_goal_noise / wm_palm_kernel apply to the g1d representation"
     )
   if name == "gencoord":
     num_joints = infer_num_joints_from_state_dim(full_state_dim)
@@ -110,6 +114,8 @@ def create_representation(
       urr_body_point=g1d_urr_body_point,
       goal_modes=g1d_goal_modes,
       diff_drive=g1d_diff_drive,
+      odometry_delay=g1d_odometry_delay,
+      goal_noise=g1d_goal_noise,
     )
     if full_state_dim != rep.full_state_dim:
       raise ValueError(
@@ -471,12 +477,14 @@ class StateRepresentation(nn.Module, ABC):
     motion_times: torch.Tensor,
     aux_state: torch.Tensor,
     rep_state: torch.Tensor | None = None,
+    sim_ctx: torch.Tensor | None = None,
   ) -> tuple[torch.Tensor, torch.Tensor]:
     """Build ``(wm_goal, actor_goal)`` from the motion window at ``motion_times``.
 
     The single goal-build path shared by the WM env, the task goal extractor, and
     the viewer so every site produces an identical layout. ``rep_state`` (the
-    robot's own state) is for subclasses whose goal is relative to its parts.
+    robot's own state) is for subclasses whose goal is relative to its parts, and
+    ``sim_ctx`` (its normalized sim context) for those that read the episode's.
     """
     content = motion_goal_window(motion, motion_times)
     target_pos, target_quat = motion_anchor_window(motion, motion_times)

@@ -13,7 +13,9 @@
   Unitree gains, efforts and armature. ``lift_carries_its_load`` re-reads that weight from each env's
   masses, so a load the env adds (a wrist payload) is held like the real
   lead-screw column holds it, instead of sinking the column.
-* No self-collision; robot geoms still collide with the ground plane.
+* No self-collision (``NO_SELF_COLLISION``); robot geoms still collide with the
+  ground plane. ``SELF_COLLISION`` (``use_self_collision``) lets them touch each
+  other, as SuperMimic's G1 does, apart from ``SELF_COLLISION_EXCLUDES``.
 """
 
 from __future__ import annotations
@@ -118,6 +120,9 @@ def load_spec(visual_mesh_dir: str | None = None, hands: str = "dex3") -> mujoco
       m.file = os.path.join(os.path.abspath(visual_mesh_dir), os.path.basename(m.file))
   for light in list(spec.lights):
     spec.delete(light)
+  # Without self-collision (contype 0) these pairs never touch anyway.
+  for body1, body2 in SELF_COLLISION_EXCLUDES:
+    spec.add_exclude(bodyname1=body1, bodyname2=body2)
   # The XML's <size memory> conflicts with the scene when mjlab attaches the entity.
   spec.memory = -1
   return spec
@@ -342,6 +347,27 @@ NO_SELF_COLLISION = CollisionCfg(
   conaffinity=1,
   condim=3,
   priority=0,
+)
+
+# mjlab's G1 ``FULL_COLLISION``, which SuperMimic trains with (it drops only the
+# self-collision penalty): every collision geom touches every other, frictionless
+# (condim 1; against the ground the plane's condim 3 wins), MuJoCo skipping each
+# body's parent.
+SELF_COLLISION = CollisionCfg(
+  geom_names_expr=(COLLISION_GEOMS,),
+  contype=1,
+  conaffinity=1,
+  condim=1,
+  priority=0,
+)
+# Body pairs whose collision spheres overlap in ordinary poses though the real parts
+# never meet (``load_spec`` excludes them): the outer column and the waist pitch
+# housing on the inner one (84 mm deep at the default pose), and each upper arm and
+# its own forearm at the elbow (35 mm). No other pair touches at the default pose.
+SELF_COLLISION_EXCLUDES = (
+  ("LZ_ot_Link", "Pitching_Link"),
+  ("left_shoulder_yaw_link", "left_wrist_pitch_link"),
+  ("right_shoulder_yaw_link", "right_wrist_pitch_link"),
 )
 
 

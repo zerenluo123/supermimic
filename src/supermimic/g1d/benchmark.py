@@ -36,13 +36,19 @@ from supermimic.g1d.env_cfg import (
 )
 from supermimic.g1d.robot import (
   _FEED_FORWARD_ACTUATORS,
+  NO_SELF_COLLISION,
+  SELF_COLLISION,
   get_g1d_robot_cfg,
   lift_carries_its_load,
 )
 from supermimic.models import MultiEncoderAE
 from supermimic.representations import create_representation, set_goal_frame_stride
 from supermimic.runners.run_config import load_runner_cfg
-from supermimic.runners.supermimic_runner import WorldModel, build_actor
+from supermimic.runners.supermimic_runner import (
+  WorldModel,
+  build_actor,
+  g1d_odometry_delay,
+)
 from supermimic.tasks.task_spec import build_actor_obs_td
 from supermimic.utils.helpers import unpack_obs_dims
 
@@ -92,6 +98,7 @@ def benchmark_env_cfg(
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
   hands: str = "dex3",
+  self_collision: bool | None = None,
 ) -> ManagerBasedRlEnvCfg:
   """The play cfg without randomization, the ruler's failure rules, on ``plant``
   (``checkpoint_plant``; default the soft chassis). ``wrist_payload`` (kg): a point
@@ -101,7 +108,9 @@ def benchmark_env_cfg(
   unless the policy drives it up; ``lift_holds_payload`` re-reads it from the loaded
   masses (``lift_carries_its_load``), a column that holds whatever it carries.
   ``hands``: the robot's hands (``load_spec``); other than the trained Dex3 ones,
-  the column always holds them, as the real lead screw does."""
+  the column always holds them, as the real lead screw does. ``self_collision``:
+  score with (True) or without (False) the robot's self-collision whatever the
+  plant says; None follows the plant."""
   cfg = g1d_env_cfg(play=True)
   if hands != "dex3":
     cfg.scene.entities["robot"].spec_fn = get_g1d_robot_cfg(hands=hands).spec_fn
@@ -114,6 +123,9 @@ def benchmark_env_cfg(
     cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
   cfg.commands["motion"].motion_file = motion_file
   apply_plant(cfg, plant or {})
+  if self_collision is not None:
+    collision = SELF_COLLISION if self_collision else NO_SELF_COLLISION
+    cfg.scene.entities["robot"].collisions = (collision,)
   set_failure_rule(cfg, ruler)
   cfg.scene.num_envs = num_envs
   return cfg
@@ -128,10 +140,18 @@ def make_benchmark_env(
   wrist_payload: float = 0.0,
   lift_holds_payload: bool = False,
   hands: str = "dex3",
+  self_collision: bool | None = None,
 ) -> ManagerBasedRlEnv:
   """``benchmark_env_cfg``'s env."""
   cfg = benchmark_env_cfg(
-    motion_file, ruler, num_envs, plant, wrist_payload, lift_holds_payload, hands
+    motion_file,
+    ruler,
+    num_envs,
+    plant,
+    wrist_payload,
+    lift_holds_payload,
+    hands,
+    self_collision,
   )
   return ManagerBasedRlEnv(cfg=cfg, device=device)
 
@@ -159,11 +179,12 @@ def load_actor(
   run = json.loads((checkpoint_dir / "run.json").read_text())
   cfg = load_runner_cfg({"runner_cfg": run["runner_cfg"]})
   env_plant = env.action_manager.get_term("joint_pos").plant
-  # The benchmark scores on the nominal chassis response, randomized or not in training.
-  trained = {
-    k: v for k, v in checkpoint_plant(checkpoint_dir).items() if k != "chassis_response"
-  }
-  if trained != {k: v for k, v in env_plant.items() if k != "chassis_response"}:
+  # The benchmark scores on the nominal chassis response, randomized or not in
+  # training, gives the actor the middle odometry delay itself (the representation),
+  # and may score with or without self-collision whatever the actor trained with.
+  free = ("chassis_response", "odometry_delay", "self_collision")
+  trained = {k: v for k, v in checkpoint_plant(checkpoint_dir).items() if k not in free}
+  if trained != {k: v for k, v in env_plant.items() if k not in free}:
     raise ValueError(
       f"{checkpoint_dir} trained on {checkpoint_plant(checkpoint_dir)}, the env is "
       f"{env_plant}: build it with plant=checkpoint_plant(...)"
@@ -185,6 +206,7 @@ def load_actor(
     g1d_urr_table=cfg.g1d_urr_table,
     g1d_urr_body_point=cfg.g1d_urr_body_point,
     g1d_goal_modes=bool(cfg.g1d_goal_modes),
+    g1d_odometry_delay=g1d_odometry_delay(cfg),
   )
   rep.actor_goal_noise = False
   wm = WorldModel(rep, None, None, num_goals, env.action_manager.total_action_dim)  # type: ignore[arg-type]

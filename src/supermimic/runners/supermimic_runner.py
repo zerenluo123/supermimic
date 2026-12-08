@@ -142,6 +142,25 @@ class SuperMimicRunnerCfg:
   """With ``g1d_body_sysid``: draw each episode's chassis response (dead times +-1
   control step, accel / decel limits x0.8-1.2, ``chassis_response``); the sim context
   gives it to the world model and the critic, not to the actor."""
+  g1d_chassis_exact_lag: bool = False
+  """With ``g1d_body_sysid``: the chassis's 0.02 s first-order lag stepped exactly
+  over the control step (``G1DActionCfg.chassis_exact_lag``) rather than skipped."""
+  g1d_waist_vel_limit: float = 0.0
+  """G1-D: clamp the waist joints' speed (rad/s) every physics step
+  (``G1DActionCfg.waist_vel_limit``; the platform's is 5); 0: no limit."""
+  g1d_self_collision: bool = False
+  """G1-D: the robot's collision geoms touch each other (``use_self_collision``), as
+  SuperMimic's G1 and ScaleBFM's do and the platform's robot does by default."""
+  g1d_odometry_delay: tuple[int, int] = (0, 0)
+  """G1-D: build the actor's goal from the robot's pose this many control steps ago,
+  each episode drawing a whole number in the range (``use_odometry_delay``; the real
+  robot's odometry is about 0.105 s late); evaluation uses the middle. (0, 0): the
+  current pose."""
+  g1d_goal_noise: float = 0.0
+  """G1-D robot-frame goal: uniform noise of this half-width on every entry of the
+  actor's goal while training, as ScaleBFM's actor reads its targets (0.05 on
+  target_body_pos / _pos_rel / _rot / _rot_rel); the critic reads the clean goal.
+  0: none."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):
@@ -221,6 +240,12 @@ class WorldModel:
     self.sim_context.load_state_dict(bundle["sim_context"])
 
 
+def g1d_odometry_delay(cfg: SuperMimicRunnerCfg) -> tuple[int, int] | None:
+  """``cfg.g1d_odometry_delay`` as the representation takes it: None for none."""
+  delay = tuple(int(s) for s in cfg.g1d_odometry_delay)
+  return delay if any(delay) else None
+
+
 def build_world_model(
   cfg: SuperMimicRunnerCfg, env: RslRlVecEnvWrapper, device: str
 ) -> WorldModel:
@@ -262,6 +287,8 @@ def build_world_model(
     g1d_urr_body_point=cfg.g1d_urr_body_point,
     g1d_goal_modes=bool(cfg.g1d_goal_modes),
     g1d_diff_drive=cfg.g1d_diff_drive,
+    g1d_odometry_delay=g1d_odometry_delay(cfg),
+    g1d_goal_noise=cfg.g1d_goal_noise,
     reward_std_scale=cfg.wm_reward_std_scale,
     reward_palm_kernel=cfg.wm_palm_kernel,
   ).to(device)
@@ -657,7 +684,9 @@ class SuperMimicRunner:
       noisy=proprio,
     )
     goals = {
-      ts.name: ts.extract_training_goal(self.motion, motion_times, aux_state, rep_state)
+      ts.name: ts.extract_training_goal(
+        self.motion, motion_times, aux_state, rep_state, sim_ctx
+      )
       for ts in self._active_task_specs
     }
     modes = None if mode is None else {"motion": mode}

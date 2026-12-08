@@ -33,7 +33,7 @@ def _make_env(history_length: int = 1) -> WorldModelEnv:
   velocity = TaskSpec(
     name="velocity",
     goal_dim=VELOCITY_GOAL_DIM,
-    extract_training_goal=lambda m, mt, aux, rep=None: velocity_goal,
+    extract_training_goal=lambda m, mt, aux, rep=None, ctx=None: velocity_goal,
   )
   return WorldModelEnv(
     dynamics=make_mock_dynamics(),
@@ -154,6 +154,7 @@ class TestRepresentationApiContract:
     )
     env.aux_state = identity_aux(BATCH)
     env.rep_state = None
+    env.sim_ctx = None
     env.motion_times = torch.zeros(BATCH, dtype=torch.long)
     env._update_goal()
     assert torch.isfinite(env._wm_goal_obs).all()

@@ -21,6 +21,8 @@ from supermimic.g1d.env_cfg import (  # noqa: E402
   apply_reward_rule,
   use_body_sysid,
   use_hands,
+  use_odometry_delay,
+  use_self_collision,
 )
 from supermimic.g1d.representation import ROBOT_FRAME_GOALS  # noqa: E402
 from supermimic.representations import set_goal_frame_stride  # noqa: E402
@@ -135,9 +137,7 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
     print("[INFO] G1-D URR keypoints: computed on use")
   if runner.g1d_hands == "dex3" and not _passed(args, "--runner.g1d-hands"):
     runner.g1d_hands = "sharpa_wave"
-  if runner.g1d_actor_column_vel and not _passed(
-    args, "--runner.g1d-actor-column-vel"
-  ):
+  if runner.g1d_actor_column_vel and not _passed(args, "--runner.g1d-actor-column-vel"):
     runner.g1d_actor_column_vel = False
     print("[INFO] G1-D actor: without the column velocity")
 
@@ -250,6 +250,20 @@ def main() -> None:
         "[INFO] G1-D body sysid: chassis dead time + accel limits, column height, "
         f"waist gains; chassis response randomized: {args.runner.g1d_chassis_randomize}"
       )
+    action = args.env.actions["joint_pos"]
+    action.chassis_exact_lag = args.runner.g1d_chassis_exact_lag
+    action.waist_vel_limit = args.runner.g1d_waist_vel_limit
+    if args.runner.g1d_self_collision:
+      use_self_collision(args.env)
+    if any(args.runner.g1d_odometry_delay):
+      use_odometry_delay(args.env, args.runner.g1d_odometry_delay)
+    print(
+      f"[INFO] G1-D chassis exact lag: {args.runner.g1d_chassis_exact_lag}, waist "
+      f"speed limit: {args.runner.g1d_waist_vel_limit:g} rad/s, self-collision: "
+      f"{args.runner.g1d_self_collision}, odometry delay: "
+      f"{tuple(args.runner.g1d_odometry_delay)} steps, actor goal noise: "
+      f"{args.runner.g1d_goal_noise:g}"
+    )
 
   args.env.commands["motion"].sampling_mode = (
     "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode

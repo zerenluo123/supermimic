@@ -62,6 +62,7 @@ from supermimic.g1d import constants as C
 from supermimic.g1d.kinematics import G1DForwardKinematics
 from supermimic.g1d.robot import (
   COLLISION_GEOMS,
+  SELF_COLLISION,
   default_state_q,
   get_g1d_robot_cfg,
   lift_carries_its_load,
@@ -308,10 +309,28 @@ class G1DAction(ActionTerm):
       self.accel = self.nominal_accel.repeat(n, 1)
       self.decel = self.nominal_decel.repeat(n, 1)
       self._gain = torch.tensor(C.SYSID_GAIN, device=dev)
-      self._lag = min(1.0, env.step_dt / C.SYSID_TAU)
+      self._lag = (
+        1.0 - math.exp(-env.step_dt / C.SYSID_TAU)
+        if cfg.chassis_exact_lag
+        else min(1.0, env.step_dt / C.SYSID_TAU)
+      )
+      if cfg.chassis_exact_lag:
+        self.plant["chassis_lag"] = "exact"
       self._cmd_history = torch.zeros(n, K, 2, device=dev)
       self._slewed = torch.zeros(n, 2, device=dev)
       self._lift_target = torch.zeros(n, device=dev)
+    elif cfg.chassis_exact_lag:
+      raise ValueError("chassis_exact_lag is the body sysid's lag (body_sysid)")
+    if cfg.waist_vel_limit > 0:
+      self.waist_ids = self.upper_ids[:2]  # Yaw_Joint (pitch), torso_Joint (yaw)
+      self.plant["waist_vel_limit"] = cfg.waist_vel_limit
+    # The rest of what the actor trains on, for evaluation to rebuild (apply_plant).
+    if SELF_COLLISION in env.cfg.scene.entities[cfg.entity_name].collisions:
+      self.plant["self_collision"] = True
+    if "odometry_delay" in env.cfg.events:
+      self.plant["odometry_delay"] = list(
+        env.cfg.events["odometry_delay"].params["steps"]
+      )
     if cfg.stiff_chassis:
       self._stiffen_chassis_drives()
       self._alpha = 1.0 - math.exp(-env.physics_dt / C.TAU)
@@ -450,6 +469,12 @@ class G1DAction(ActionTerm):
 
   def apply_actions(self) -> None:
     robot = self._entity
+    if self.cfg.waist_vel_limit > 0:  # the speed the last physics step left
+      lim = self.cfg.waist_vel_limit
+      speed = robot.data.joint_vel[:, self.waist_ids]
+      robot.write_joint_velocity_to_sim(
+        speed.clamp(-lim, lim), joint_ids=self.waist_ids
+      )
     if self.cfg.stiff_chassis:  # one filter step per physics step
       if not self.cfg.body_sysid:  # which steps its response per control step
         self._filt_vel += self._alpha * (self._cmd_vel - self._filt_vel)
@@ -483,6 +508,16 @@ class G1DActionCfg(ActionTermCfg):
   """The real robot's chassis response and column height command (see
   ``G1DAction``); set with the robot's sysid drives by ``use_body_sysid``. Recorded in
   the checkpoint's "plant"."""
+  chassis_exact_lag: bool = False
+  """With ``body_sysid``: step the chassis's first-order lag (``SYSID_TAU``) exactly
+  over the control step, 1 - exp(-dt / tau) = 0.632, instead of main's
+  ``min(1, dt / tau)``, which at dt = tau is no lag at all. The platform steps main's
+  response every physics step (1/300 s), where the lag acts (0.665 per control
+  step). Recorded in the checkpoint's "plant"."""
+  waist_vel_limit: float = 0.0
+  """Clamp both waist joints' speed (rad/s) before every physics step, as the
+  platform's PhysX holds main's waist velocity limits (5 rad/s); 0: no limit.
+  Recorded in the checkpoint's "plant"."""
 
   def build(self, env: ManagerBasedRlEnv) -> G1DAction:
     return G1DAction(self, env)
@@ -670,6 +705,9 @@ class G1DMotionCommand(MotionCommand):
   mode: torch.Tensor
   """Each env's mode, ``(num_envs, len(C.GOAL_PARTS))``: 1 for each part of the
   actor's goal it is given, 0 for each withheld (``set_goal_modes``)."""
+  odometry_delay: torch.Tensor
+  """Each env's odometry delay of the episode (control steps, ``(num_envs,)``), drawn
+  by the ``odometry_delay`` event; the sim context hands it to the representation."""
 
   def __init__(self, cfg: G1DMotionCommandCfg, env: ManagerBasedRlEnv):
     with _g1d_motion_loading(
@@ -685,6 +723,7 @@ class G1DMotionCommand(MotionCommand):
       raise ValueError("the G1-D runs with every env origin at 0 (env_spacing=0)")
     self.mode = torch.ones(self.num_envs, len(C.GOAL_PARTS), device=self.device)
     self.set_goal_modes(cfg.goal_modes)
+    self.odometry_delay = torch.zeros(self.num_envs, device=self.device)
 
   def set_goal_modes(self, modes: dict[str, float]) -> None:
     """Draw each env's ``mode`` at its resets from ``modes``, a probability per
@@ -1348,17 +1387,56 @@ def use_body_sysid(cfg: ManagerBasedRlEnvCfg, randomize: bool = False) -> None:
     )
 
 
+def use_self_collision(cfg: ManagerBasedRlEnvCfg) -> None:
+  """Let the robot's collision geoms touch each other (``SELF_COLLISION``), as
+  SuperMimic's G1 and ScaleBFM's do and the platform's robot does by default;
+  ``SELF_COLLISION_EXCLUDES`` stay apart."""
+  cfg.scene.entities["robot"].collisions = (SELF_COLLISION,)
+
+
+def odometry_delay(
+  env: ManagerBasedRlEnv, env_ids: torch.Tensor | None, steps: tuple[int, int]
+) -> None:
+  """Reset event: draw each env's odometry delay for the episode, a whole number of
+  control steps in ``steps`` (both ends included)."""
+  if env_ids is None:
+    env_ids = torch.arange(env.num_envs, device=env.device)
+  lo, hi = steps
+  drawn = torch.randint(lo, hi + 1, (len(env_ids),), device=env.device)
+  _cmd(env).odometry_delay[env_ids] = drawn.float()
+
+
+def use_odometry_delay(cfg: ManagerBasedRlEnvCfg, steps: tuple[int, int]) -> None:
+  """Build the actor's goal from the robot's pose ``steps`` control steps ago, drawn
+  per episode (``odometry_delay``; the real robot's odometry reports its pose about
+  0.105 s late). The sim context gives each episode's delay to the representation
+  (``G1DRepresentation.odometry_delay``), the world model and the critic."""
+  cfg.events["odometry_delay"] = EventTermCfg(
+    mode="reset", func=odometry_delay, params={"steps": tuple(steps)}
+  )
+
+
 def apply_plant(
   cfg: ManagerBasedRlEnvCfg, plant: dict, sim_context: bool = False
 ) -> None:
   """Put ``cfg`` on the plant a checkpoint trained on (its ``run.json`` "plant"). A
   randomized chassis response keeps its event at the nominal response when
-  ``sim_context`` (the world model reads its columns)."""
-  cfg.actions["joint_pos"].stiff_chassis = plant.get("chassis") in ("stiff", "sysid")
+  ``sim_context`` (the world model reads its columns), and so does the odometry
+  delay, at the middle of its range; the benchmark gives the actor that delay
+  itself (``G1DRepresentation.odometry_delay``)."""
+  act = cfg.actions["joint_pos"]
+  act.stiff_chassis = plant.get("chassis") in ("stiff", "sysid")
+  act.waist_vel_limit = float(plant.get("waist_vel_limit", 0.0))
+  if plant.get("self_collision"):
+    use_self_collision(cfg)
+  if sim_context and "odometry_delay" in plant:
+    middle = round(sum(plant["odometry_delay"]) / 2)
+    use_odometry_delay(cfg, (middle, middle))
   if plant.get("chassis") != "sysid":
     return
   random = sim_context and plant.get("chassis_response") == "random"
   use_body_sysid(cfg, randomize=random)
+  act.chassis_exact_lag = plant.get("chassis_lag") == "exact"
   if random:
     cfg.events["chassis_response"].params.update(jitter=0, limit_scale=(1.0, 1.0))
 
