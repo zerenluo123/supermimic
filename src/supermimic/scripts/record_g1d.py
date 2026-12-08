@@ -78,7 +78,7 @@ def main(
   from mjlab.tasks.tracking.mdp.commands import _resolve_motion_file
 
   import supermimic.tasks  # noqa: F401
-  from supermimic.g1d.env_cfg import _step_terms, g1d_env_cfg
+  from supermimic.g1d.env_cfg import _step_terms, apply_plant, g1d_env_cfg
   from supermimic.g1d.robot import load_model
   from supermimic.g1d.viewer import load_clip_table
   from supermimic.runners.run_config import load_runner_cfg
@@ -117,7 +117,7 @@ def main(
     cfg = g1d_env_cfg(play=True)
     cfg.commands["motion"].motion_file = motion_file
     plant = json.loads((checkpoint_dir / "run.json").read_text()).get("plant", {})
-    cfg.actions["joint_pos"].stiff_chassis = plant.get("chassis") == "stiff"
+    apply_plant(cfg, plant, sim_context=True)
     # Keep the threshold schema used to bind the representation, but suppress
     # resets while recording (including motion-end and time limits).
     for term in cfg.terminations.values():
@@ -203,12 +203,12 @@ def main(
       buffers = {}
       steps = np.zeros(num_envs, dtype=int)
       reset_history = torch.ones(num_envs, dtype=torch.bool, device=device)
-      hist = wm_hist = aux = state = last_action = None
+      hist = wm_hist = aux = state = last_action = wm_cmd = None
       queue = iter(pending)
       t0 = time.monotonic()
 
       def reset_slots(slots):
-        nonlocal aux, state, last_action
+        nonlocal aux, state, last_action, wm_cmd
         for slot in slots:
           ci = next(queue, -1)
           active[slot], steps[slot] = ci, 0
@@ -241,6 +241,12 @@ def main(
             rep.represent(full)[ids],
           )
           last_action[ids] = 0
+        if wm.dynamics.cmd_history:  # the plant's held-back commands at the start
+          plant_cmd = env.action_manager.get_term("joint_pos").cmd_history
+          if wm_cmd is None:
+            wm_cmd = plant_cmd.clone()
+          else:
+            wm_cmd[ids] = plant_cmd[ids]
         reset_history[ids] = True
         initial = env.sim.data.qpos.float().cpu().numpy()
         ref = reference_pose()
@@ -291,7 +297,8 @@ def main(
         reset_history[:] = False
         action = actor(build_actor_obs_td({"motion": goal}, hist))
         last_action = actor(build_actor_obs_td({"motion": wm_actor_goal}, wm_hist))
-        aux, state = wm.dynamics(state, last_action, aux, sim_ctx)
+        aux, state = wm.dynamics(state, last_action, aux, sim_ctx, wm_cmd)
+        wm_cmd = wm.dynamics.push_cmd_history(wm_cmd, last_action)
         obs, reward, _, _, _ = env.step(action)
         terms = _step_terms(env)
         actual = env.sim.data.qpos.float().cpu().numpy()

@@ -30,11 +30,12 @@ from supermimic.g1d.env_cfg import (
   FailureRule,
   G1DMotionCommand,
   add_wrist_payload,
+  apply_plant,
   g1d_env_cfg,
   set_failure_rule,
 )
 from supermimic.g1d.robot import (
-  _VelocityFeedForwardActuator,
+  _FEED_FORWARD_ACTUATORS,
   get_g1d_robot_cfg,
   lift_carries_its_load,
 )
@@ -112,7 +113,7 @@ def benchmark_env_cfg(
   if lift_holds_payload:  # after the mass events
     cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
   cfg.commands["motion"].motion_file = motion_file
-  cfg.actions["joint_pos"].stiff_chassis = (plant or {}).get("chassis") == "stiff"
+  apply_plant(cfg, plant or {})
   set_failure_rule(cfg, ruler)
   cfg.scene.num_envs = num_envs
   return cfg
@@ -146,7 +147,7 @@ def lift_feed_forward(env: ManagerBasedRlEnv) -> torch.Tensor:
   """Both lift slides' gravity feed-forward (N), ``(..., 2)`` in ``C.LIFT_JOINTS``
   order: what ``lift_holds_payload`` set."""
   robot = env.scene["robot"]
-  (lift,) = [a for a in robot.actuators if isinstance(a, _VelocityFeedForwardActuator)]
+  (lift,) = [a for a in robot.actuators if isinstance(a, _FEED_FORWARD_ACTUATORS)]
   return env.sim.model.actuator_biasprm[..., lift.global_ctrl_ids, 0]
 
 
@@ -158,7 +159,11 @@ def load_actor(
   run = json.loads((checkpoint_dir / "run.json").read_text())
   cfg = load_runner_cfg({"runner_cfg": run["runner_cfg"]})
   env_plant = env.action_manager.get_term("joint_pos").plant
-  if checkpoint_plant(checkpoint_dir) != env_plant:
+  # The benchmark scores on the nominal chassis response, randomized or not in training.
+  trained = {
+    k: v for k, v in checkpoint_plant(checkpoint_dir).items() if k != "chassis_response"
+  }
+  if trained != {k: v for k, v in env_plant.items() if k != "chassis_response"}:
     raise ValueError(
       f"{checkpoint_dir} trained on {checkpoint_plant(checkpoint_dir)}, the env is "
       f"{env_plant}: build it with plant=checkpoint_plant(...)"

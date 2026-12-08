@@ -4,7 +4,7 @@
 ``eval_g1d``'s benchmark (references, deterministic policy, ruler, scores) with each
 action's physics steps run by the platform's PhysX instead of MuJoCo: the policy's
 targets go to the platform (16 upper joints, vx, wz and the column speed as a share of
-VZ_MAX, the platform body's action keys) and its joint states come back into the
+VZ_MAX, or with the body sysid the column height, the platform body's action keys) and its joint states come back into the
 MuJoCo model, which then only does the kinematics of the scores. The platform returns
 the states after the action's last two physics steps; the scores see what MuJoCo's own
 stepping leaves (the kinematics one physics step behind the joints, see mjlab's
@@ -104,7 +104,8 @@ def attach_plant(env, plant: str, client: PlantClient | None) -> None:
       [
         term._upper_target,
         proc[:, C.NUM_UPPER : C.NUM_UPPER + 2],
-        proc[:, -1:] / C.VZ_MAX,
+        # The body sysid's column command is main's height command already.
+        proc[:, -1:] if term.cfg.body_sysid else proc[:, -1:] / C.VZ_MAX,
       ],
       -1,
     )

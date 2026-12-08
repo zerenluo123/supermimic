@@ -84,6 +84,10 @@ class WorldModelEnv:
     # the reward path consumes these directly.
     self.last_actions = batch["prev_action"].detach()
     self.sim_ctx = batch["sim_ctx"]
+    # The commands the plant still held back (the G1-D body sysid's dead time).
+    self.cmd_history = batch.get("cmd_history", None)
+    if self.cmd_history is not None:
+      self.cmd_history = self.cmd_history.unflatten(-1, (self.dynamics.cmd_history, -1))
     self.motion_times = batch["motion_time"]
     if self._goal_modes:
       self.mode = batch["mode"].float()
@@ -98,9 +102,15 @@ class WorldModelEnv:
   ) -> tuple[TensorDict, torch.Tensor, torch.Tensor]:
     """Advance one step. Termination and reward score the post-step state against
     the pre-step reference frame, as the simulator does before advancing the clip."""
-    self.aux_state, self.rep_state = self.dynamics(
-      self.rep_state, actions, self.aux_state, self.sim_ctx
-    )
+    if self.cmd_history is None:
+      self.aux_state, self.rep_state = self.dynamics(
+        self.rep_state, actions, self.aux_state, self.sim_ctx
+      )
+    else:
+      self.aux_state, self.rep_state = self.dynamics(
+        self.rep_state, actions, self.aux_state, self.sim_ctx, self.cmd_history
+      )
+      self.cmd_history = self.dynamics.push_cmd_history(self.cmd_history, actions)
     self.joint_state = self.representation.joint_state(self.rep_state)
     scored = (
       self.rep_state,

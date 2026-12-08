@@ -106,7 +106,10 @@ class WorldModelLearner:
     self.dynamics.train()
     for p in self._all_params:
       p.requires_grad_(True)
-    batches = torch.stack([td.select("state", "action", "sim_ctx") for td in data])
+    keys = ["state", "action", "sim_ctx"]
+    if self.dynamics.cmd_history:
+      keys.append("cmd_history")
+    batches = torch.stack([td.select(*keys) for td in data])
     return self._captured_update(batches)
 
   def _update_from(self, batches: TensorDict) -> dict[str, torch.Tensor]:
@@ -123,9 +126,14 @@ class WorldModelLearner:
       init_aux = all_aux_states[:, 0, :]
 
       sim_ctx = td["sim_ctx"][:, 0]
+      cmd_history = None
+      if self.dynamics.cmd_history:
+        cmd_history = td["cmd_history"][:, 0].unflatten(
+          -1, (self.dynamics.cmd_history, -1)
+        )
 
       pred_rep_states, pred_aux_states = self._compiled_rollout(
-        init_rep_state, actions, init_aux, sim_ctx
+        init_rep_state, actions, init_aux, sim_ctx, cmd_history
       )
 
       # 2. Vectorized Loss Calculation (always FP32, compiled for kernel fusion)
@@ -152,8 +160,10 @@ class WorldModelLearner:
     actions: torch.Tensor,
     init_aux: torch.Tensor,
     sim_ctx: torch.Tensor,
+    cmd_history: torch.Tensor | None = None,
   ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Autoregressive rollout over the window's actions.
+    """Autoregressive rollout over the window's actions, from the commands the
+    plant still held back at the window's start (``cmd_history``) on.
 
     The prediction from the last action is never scored, so the rollout stops
     one step short.
@@ -165,7 +175,10 @@ class WorldModelLearner:
     pred_rep_states: list[torch.Tensor] = []
     pred_aux_states: list[torch.Tensor] = []
     for k in range(actions.shape[1] - 1):
-      aux, rep_state = self.dynamics(rep_state, actions[:, k], aux, sim_ctx)
+      aux, rep_state = self.dynamics(
+        rep_state, actions[:, k], aux, sim_ctx, cmd_history
+      )
+      cmd_history = self.dynamics.push_cmd_history(cmd_history, actions[:, k])
       pred_rep_states.append(rep_state)
       pred_aux_states.append(aux)
     return torch.stack(pred_rep_states, dim=1), torch.stack(pred_aux_states, dim=1)

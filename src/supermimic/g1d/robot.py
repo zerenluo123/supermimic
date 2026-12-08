@@ -8,7 +8,9 @@
   (vx, wz) in the heading frame.
 * Column: velocity drives on both slides (kv = 0.5 * m_stage / TAU each) plus a
   gravity feed-forward, the weight each slide carries; the MJCF equality keeps the
-  two slides equal. ``lift_carries_its_load`` re-reads that weight from each env's
+  two slides equal. With ``body_sysid`` (the real robot's, ``constants.SYSID_*``)
+  stiff position drives with that feed-forward instead, and the waist takes the
+  Unitree gains, efforts and armature. ``lift_carries_its_load`` re-reads that weight from each env's
   masses, so a load the env adds (a wrist payload) is held like the real
   lead-screw column holds it, instead of sinking the column.
 * No self-collision; robot geoms still collide with the ground plane.
@@ -24,6 +26,7 @@ import mujoco
 import numpy as np
 import torch
 from mjlab.actuator import (
+  BuiltinPositionActuator,
   BuiltinPositionActuatorCfg,
   BuiltinVelocityActuator,
   BuiltinVelocityActuatorCfg,
@@ -225,11 +228,22 @@ class _VelocityFeedForwardActuator(BuiltinVelocityActuator):
       act.biasprm[0] = self.cfg.feed_forward[name]
 
 
-# mjlab routes builtin actuators to their target tensor by exact type: ctrl of this
-# one is the velocity target.
+class _PositionFeedForwardActuator(BuiltinPositionActuator):
+  def edit_spec(self, spec: mujoco.MjSpec, target_names: list[str]) -> None:
+    super().edit_spec(spec, target_names)
+    for act, name in zip(self._mjs_actuators, target_names, strict=True):
+      act.biasprm[0] = self.cfg.feed_forward[name]
+
+
+# mjlab routes builtin actuators to their target tensor by exact type: ctrl of these
+# is the velocity / position target.
 _builtin_group._TARGET_TENSOR_MAP[
   (_VelocityFeedForwardActuator, TransmissionType.JOINT)
 ] = "joint_vel_target"
+_builtin_group._TARGET_TENSOR_MAP[
+  (_PositionFeedForwardActuator, TransmissionType.JOINT)
+] = "joint_pos_target"
+_FEED_FORWARD_ACTUATORS = (_VelocityFeedForwardActuator, _PositionFeedForwardActuator)
 
 
 @dataclass(kw_only=True)
@@ -244,6 +258,16 @@ class VelocityFeedForwardActuatorCfg(BuiltinVelocityActuatorCfg):
     return _VelocityFeedForwardActuator(self, entity, target_ids, target_names)
 
 
+@dataclass(kw_only=True)
+class PositionFeedForwardActuatorCfg(BuiltinPositionActuatorCfg):
+  """<position> drive plus a constant force, the body sysid's lift slides."""
+
+  feed_forward: dict[str, float] = field(default_factory=dict)
+
+  def build(self, entity, target_ids, target_names):
+    return _PositionFeedForwardActuator(self, entity, target_ids, target_names)
+
+
 @requires_model_fields("actuator_biasprm")
 def lift_carries_its_load(env, env_ids: torch.Tensor | None) -> None:
   """Startup event, after any mass event: each lift slide's gravity feed-forward
@@ -251,7 +275,7 @@ def lift_carries_its_load(env, env_ids: torch.Tensor | None) -> None:
   with the env's masses), so the column tracks its velocity command whatever it
   carries."""
   robot = env.scene["robot"]
-  (lift,) = [a for a in robot.actuators if isinstance(a, _VelocityFeedForwardActuator)]
+  (lift,) = [a for a in robot.actuators if isinstance(a, _FEED_FORWARD_ACTUATORS)]
   if env_ids is None:
     env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
   model = env.sim.mj_model
@@ -262,10 +286,13 @@ def lift_carries_its_load(env, env_ids: torch.Tensor | None) -> None:
     env.sim.model.actuator_biasprm[env_ids, ctrl, 0] = mass * GRAVITY
 
 
-def _actuators() -> tuple:
+def _actuators(body_sysid: bool = False) -> tuple:
+  sysid_waist = {"waist_pitch": C.SYSID_WAIST_PITCH, "waist_yaw": C.SYSID_WAIST_YAW}
   acts = []
   for name, kind in zip(C.UPPER_JOINTS, C.UPPER_MOTORS, strict=True):
     kp, kd, effort, arm = _motor(kind)
+    if body_sysid and kind in sysid_waist:
+      (kp, kd, effort), arm = sysid_waist[kind], C.SYSID_WAIST_ARMATURE
     acts.append(
       BuiltinPositionActuatorCfg(
         target_names_expr=(name,),
@@ -286,14 +313,26 @@ def _actuators() -> tuple:
       target_names_expr=C.BASE_JOINTS[2:], damping=p["kv_yaw"], effort_limit=1.0e5
     )
   )
-  acts.append(
-    VelocityFeedForwardActuatorCfg(
-      target_names_expr=C.LIFT_JOINTS,
-      damping=p["kv_lift"],
-      effort_limit=1.0e5,
-      feed_forward={C.LIFT_JOINTS[0]: p["ff_mt"], C.LIFT_JOINTS[1]: p["ff_it"]},
+  feed_forward = {C.LIFT_JOINTS[0]: p["ff_mt"], C.LIFT_JOINTS[1]: p["ff_it"]}
+  if body_sysid:
+    acts.append(
+      PositionFeedForwardActuatorCfg(
+        target_names_expr=C.LIFT_JOINTS,
+        stiffness=C.SYSID_LIFT_KP,
+        damping=C.SYSID_LIFT_KD,
+        effort_limit=C.SYSID_LIFT_EFFORT,
+        feed_forward=feed_forward,
+      )
     )
-  )
+  else:
+    acts.append(
+      VelocityFeedForwardActuatorCfg(
+        target_names_expr=C.LIFT_JOINTS,
+        damping=p["kv_lift"],
+        effort_limit=1.0e5,
+        feed_forward=feed_forward,
+      )
+    )
   return tuple(acts)
 
 
@@ -307,11 +346,12 @@ NO_SELF_COLLISION = CollisionCfg(
 
 
 def get_g1d_robot_cfg(
-  visual_mesh_dir: str | None = None, hands: str = "dex3"
+  visual_mesh_dir: str | None = None, hands: str = "dex3", body_sysid: bool = False
 ) -> EntityCfg:
   """``visual_mesh_dir``, ``hands``: see :func:`load_spec`. The drive gains and
   column feed-forward are those of the Dex3 G1-D (``drive_params``); with other
-  hands, add ``lift_carries_its_load`` so the column holds their weight."""
+  hands, add ``lift_carries_its_load`` so the column holds their weight.
+  ``body_sysid``: the real robot's waist and column drives (``_actuators``)."""
   return EntityCfg(
     # mjlab wraps a fixed-base entity in a mocap body at init_state.pos; AGV_link
     # keeps its XML offset (0.1113 m) below it. Unmatched joints default to 0.
@@ -323,6 +363,6 @@ def get_g1d_robot_cfg(
     collisions=(NO_SELF_COLLISION,),
     spec_fn=functools.partial(load_spec, visual_mesh_dir, hands),
     articulation=EntityArticulationInfoCfg(
-      actuators=_actuators(), soft_joint_pos_limit_factor=0.9
+      actuators=_actuators(body_sysid), soft_joint_pos_limit_factor=0.9
     ),
   )

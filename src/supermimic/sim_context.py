@@ -185,6 +185,29 @@ class WristPayloadSpec(SimContextSpec):
     return env.sim.model.body_mass[:, ids] - env.sim.get_default_field("body_mass")[ids]
 
 
+class ChassisResponseSpec(SimContextSpec):
+  """The G1-D body sysid's chassis response of the episode (the ``chassis_response``
+  event): the dead times (control steps) of vx and wz, then their accel and decel
+  limits."""
+
+  name = "chassis_response"
+  dim = 6
+
+  def bind(self, env: ManagerBasedRlEnv) -> list[tuple[float, float]]:
+    params = env.cfg.events[self.name].params
+    term = env.action_manager.get_term("joint_pos")
+    j, (lo, hi) = params["jitter"], params["limit_scale"]
+    delays = [(float(d - j), float(d + j)) for d in term.nominal_delay.tolist()]
+    accel = term.nominal_accel.tolist()
+    decel = term.nominal_decel.tolist()
+    limits = [(lo * a, hi * a) for a in accel] + [(lo * d, hi * d) for d in decel]
+    return delays + limits
+
+  def read(self, env: ManagerBasedRlEnv) -> torch.Tensor:
+    term = env.action_manager.get_term("joint_pos")
+    return torch.cat([term.delay.float(), term.accel, term.decel], -1)
+
+
 class SimContext(nn.Module):
   def __init__(self, specs: list[SimContextSpec], ranges: list[tuple[float, float]]):
     super().__init__()
@@ -205,6 +228,7 @@ class SimContext(nn.Module):
       CoMOffsetSpec,
       EncoderBiasSpec,
       WristPayloadSpec,
+      ChassisResponseSpec,
     )
     specs = [c() for c in candidates if c.name in env.cfg.events]
     if not specs:

@@ -51,6 +51,13 @@ class Dynamics(nn.Module):
   ``proc = action * scale + offset`` internally before normalization, with
   ``tanh(action)`` on the entries of ``tanh_mask`` when one is given (the
   G1-D's speed commands).
+
+  ``cmd_dims`` / ``cmd_history``: a plant with a dead time on some commands (the
+  G1-D body sysid's chassis) acts on commands sent before this step, which the state
+  does not show. The model then also reads the last ``cmd_history`` proc values of
+  the ``cmd_dims`` entries (``forward``'s ``cmd_history``, oldest first, normalized
+  with those entries' action statistics); the caller keeps them with
+  ``push_cmd_history``, PartyMimic's previous action to its world model.
   """
 
   def __init__(
@@ -63,6 +70,8 @@ class Dynamics(nn.Module):
     hidden_dims: tuple[int, ...],
     tanh_mask: torch.Tensor | None = None,
     bf16: bool = True,
+    cmd_dims: tuple[int, ...] = (),
+    cmd_history: int = 0,
   ):
     super().__init__()
 
@@ -80,9 +89,13 @@ class Dynamics(nn.Module):
 
     self.state_normalizer = _CudaGraphNormalization(self.num_rep_state)
     self.action_normalizer = _CudaGraphNormalization(num_actions)
+    self.cmd_history = cmd_history if cmd_dims else 0
+    self.register_buffer(
+      "cmd_dims", torch.tensor(cmd_dims, dtype=torch.long), persistent=False
+    )
 
     self.mlp = build_mlp(
-      self.num_rep_state + num_actions + sim_ctx_dim,
+      self.num_rep_state + num_actions + sim_ctx_dim + self.cmd_history * len(cmd_dims),
       hidden_dims,
       output_dim=representation.prediction_dim,
     )
@@ -93,16 +106,32 @@ class Dynamics(nn.Module):
       action = torch.where(self.tanh_mask, torch.tanh(action), action)
     return action * self.action_scale + self.action_offset
 
+  def push_cmd_history(
+    self, cmd_history: torch.Tensor | None, action: torch.Tensor
+  ) -> torch.Tensor | None:
+    """``cmd_history`` ``(..., cmd_history, len(cmd_dims))`` after ``action``."""
+    if not self.cmd_history:
+      return None
+    new = self.proc(action)[..., self.cmd_dims].unsqueeze(-2)
+    return torch.cat([cmd_history[..., 1:, :], new], dim=-2)
+
   def forward(
     self,
     rep_state: torch.Tensor,
     action: torch.Tensor,
     aux_state: torch.Tensor,
     sim_ctx: torch.Tensor,
+    cmd_history: torch.Tensor | None = None,
   ) -> tuple[torch.Tensor, torch.Tensor]:
     state_norm = self.state_normalizer(rep_state)
     action_norm = self.action_normalizer(self.proc(action))
-    x = torch.cat([state_norm, action_norm, sim_ctx], dim=-1)
+    parts = [state_norm, action_norm, sim_ctx]
+    if self.cmd_history:
+      norm = self.action_normalizer
+      mean = norm._mean[0, self.cmd_dims]
+      std = norm._std[0, self.cmd_dims] + norm.eps
+      parts.append(((cmd_history - mean) / std).flatten(-2))
+    x = torch.cat(parts, dim=-1)
     with torch.autocast("cuda", torch.bfloat16, enabled=x.is_cuda and self.bf16):
       prediction = self.mlp(x).float()
     return self._apply_prediction(aux_state, rep_state, prediction, self.dt)

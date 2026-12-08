@@ -250,7 +250,20 @@ class G1DAction(ActionTerm):
   ``cfg.stiff_chassis``: the (vx, wz) command passes a first-order filter (TAU) and
   stiff, traction-limited chassis drives hold the filtered speed, so the upper body
   cannot push the chassis around; otherwise the drives themselves are the TAU lag.
+
+  ``cfg.body_sysid`` (the real robot's, ``constants.SYSID_*``; with the stiff drives
+  and the robot's sysid actuators, ``use_body_sysid``): each control step the (vx,
+  wz) command goes through a dead time, a gain, an accel / decel limit and a lag, as
+  the platform steps main's ``AxisResponseSim``; the column command is a height,
+  rate limited and kept near the measured height, held by stiff position drives. The
+  dead time keeps the last ``CMD_HISTORY`` commands (``cmd_history``), which the world
+  model reads. Reset fills the response with the chassis's start speed, as if the
+  robot had been commanded that speed all along.
   """
+
+  CMD_HISTORY = round(C.SYSID_DELAY[0] / 0.02) + C.SYSID_DELAY_JITTER
+  # The action entries the dead time holds back: vx, wz.
+  CMD_DIMS = (C.NUM_UPPER, C.NUM_UPPER + 1)
 
   cfg: G1DActionCfg
 
@@ -261,16 +274,44 @@ class G1DAction(ActionTerm):
     self.upper_ids = torch.tensor(self.jm.upper, device=dev)
     self.base_ids = torch.tensor(self.jm.base, device=dev)
     self.lift_ids = torch.tensor(self.jm.lift, device=dev)
-    self.scale = torch.tensor(
-      [*upper_action_scale(), C.VX_MAX, C.WZ_MAX, C.VZ_MAX], device=dev
+    half = 0.5 * (C.COLUMN_LIMIT[1] - C.COLUMN_LIMIT[0])
+    column_scale, column_offset = (
+      (half, C.COLUMN_LIMIT[0] + half) if cfg.body_sysid else (C.VZ_MAX, 0.0)
     )
-    self._offset = torch.tensor([*default_state_q()[1:], 0.0, 0.0, 0.0], device=dev)
+    self.scale = torch.tensor(
+      [*upper_action_scale(), C.VX_MAX, C.WZ_MAX, column_scale], device=dev
+    )
+    self._offset = torch.tensor(
+      [*default_state_q()[1:], 0.0, 0.0, column_offset], device=dev
+    )
     self.tanh_mask = torch.arange(C.ACT_DIM, device=dev) >= C.NUM_UPPER
     self._raw = torch.zeros(self.num_envs, C.ACT_DIM, device=dev)
     self._upper_target = torch.zeros(self.num_envs, C.NUM_UPPER, device=dev)
     self._base_vel = torch.zeros(self.num_envs, 3, device=dev)
     self._lift_vel = torch.zeros(self.num_envs, 2, device=dev)
     self.plant = {"chassis": "stiff" if cfg.stiff_chassis else "soft"}
+    if cfg.body_sysid:
+      if not cfg.stiff_chassis:
+        raise ValueError("body_sysid drives the stiff chassis (stiff_chassis)")
+      self.plant = {"chassis": "sysid", "lift": "height", "waist": "sysid"}
+      if "chassis_response" in env.cfg.events:
+        self.plant["chassis_response"] = "random"
+      self._step_dt = env.step_dt
+      n, K = self.num_envs, self.CMD_HISTORY
+      nominal = [round(d / env.step_dt) for d in C.SYSID_DELAY]
+      if max(nominal) + C.SYSID_DELAY_JITTER > K:
+        raise ValueError(f"control step {env.step_dt} s: dead times {nominal} past {K}")
+      self.nominal_delay = torch.tensor(nominal, device=dev)
+      self.delay = self.nominal_delay.repeat(n, 1)  # control steps, (vx, wz)
+      self.nominal_accel = torch.tensor(C.SYSID_ACCEL, device=dev)
+      self.nominal_decel = torch.tensor(C.SYSID_DECEL, device=dev)
+      self.accel = self.nominal_accel.repeat(n, 1)
+      self.decel = self.nominal_decel.repeat(n, 1)
+      self._gain = torch.tensor(C.SYSID_GAIN, device=dev)
+      self._lag = min(1.0, env.step_dt / C.SYSID_TAU)
+      self._cmd_history = torch.zeros(n, K, 2, device=dev)
+      self._slewed = torch.zeros(n, 2, device=dev)
+      self._lift_target = torch.zeros(n, device=dev)
     if cfg.stiff_chassis:
       self._stiffen_chassis_drives()
       self._alpha = 1.0 - math.exp(-env.physics_dt / C.TAU)
@@ -310,6 +351,73 @@ class G1DAction(ActionTerm):
     fwd = v[:, self.jm.base[0]] * yaw.cos() + v[:, self.jm.base[1]] * yaw.sin()
     return torch.stack([fwd, v[:, self.jm.base[2]]], -1)
 
+  def _restart_response(self) -> None:
+    """Fill the body sysid's state of the envs reset since the last step from their
+    start state: every past command the chassis speed over the gain, the column
+    target its height."""
+    new = self._restart.unsqueeze(-1)
+    speed = self._chassis_speed()
+    self._filt_vel = torch.where(new, speed, self._filt_vel)
+    self._slewed = torch.where(new, speed, self._slewed)
+    past = (speed / self._gain).unsqueeze(1)
+    self._cmd_history = torch.where(new.unsqueeze(1), past, self._cmd_history)
+    column = self._entity.data.joint_pos[:, self.lift_ids].sum(-1)
+    self._lift_target = torch.where(self._restart, column, self._lift_target)
+    self._restart.zero_()
+
+  @property
+  def delayed_dims(self) -> tuple[int, ...]:
+    """Action entries the plant holds back (``Dynamics``'s ``cmd_dims``)."""
+    return self.CMD_DIMS if self.cfg.body_sysid else ()
+
+  @property
+  def cmd_history(self) -> torch.Tensor:
+    """``(num_envs, CMD_HISTORY, 2)``: the (vx, wz) commands of the last
+    ``CMD_HISTORY`` control steps, oldest first, as the dead time holds them before
+    this step's command joins."""
+    self._restart_response()
+    return self._cmd_history
+
+  def randomize_response(
+    self, env_ids: torch.Tensor, jitter: int, limit_scale: tuple[float, float]
+  ) -> None:
+    """Draw ``env_ids``' dead times (nominal +- ``jitter`` control steps) and accel /
+    decel limits (nominal times a factor in ``limit_scale``), each independently."""
+    n, dev = len(env_ids), self.device
+    shift = torch.randint(-jitter, jitter + 1, (n, 2), device=dev)
+    self.delay[env_ids] = (self.nominal_delay + shift).clamp(0, self.CMD_HISTORY)
+    lo, hi = limit_scale
+    for limit, nominal in (
+      (self.accel, self.nominal_accel),
+      (self.decel, self.nominal_decel),
+    ):
+      limit[env_ids] = nominal * (lo + (hi - lo) * torch.rand(n, 2, device=dev))
+
+  def _sysid_step(self, vx: torch.Tensor, wz: torch.Tensor, column: torch.Tensor):
+    """One control step of the body sysid (main's ``body_targets``)."""
+    self._restart_response()
+    seq = torch.cat([self._cmd_history, torch.stack([vx, wz], -1).unsqueeze(1)], 1)
+    K = self.CMD_HISTORY
+    held = seq.gather(1, (K - self.delay).unsqueeze(1)).squeeze(1)
+    self._cmd_history = seq[:, 1:]
+    u = self._gain * held
+    r = self._slewed
+    up = (u.abs() > r.abs()) & ((r == 0) | ((u > 0) == (r > 0)))
+    step = torch.where(up, self.accel, self.decel) * self._step_dt
+    self._slewed = r + (u - r).clamp(-step, step)
+    self._filt_vel += self._lag * (self._slewed - self._filt_vel)
+    # Column: rate limited toward the command, within the lead of the measured height.
+    lo, hi = C.COLUMN_LIMIT
+    desired = column.clamp(lo, hi)
+    cur = self._lift_target
+    max_dh = C.SYSID_LIFT_SPEED * self._step_dt
+    nxt = cur + (desired - cur).clamp(-max_dh, max_dh)
+    actual = self._entity.data.joint_pos[:, self.lift_ids].sum(-1)
+    lead = C.SYSID_LIFT_LEAD
+    led = torch.minimum(torch.maximum(nxt, actual - lead), actual + lead)
+    nxt = torch.where((desired - cur).abs() > 1e-9, led, nxt)
+    self._lift_target = nxt.clamp(lo, hi)
+
   @property
   def action_dim(self) -> int:
     return C.ACT_DIM
@@ -325,6 +433,9 @@ class G1DAction(ActionTerm):
     bias = robot.data.encoder_bias[:, self.upper_ids]
     self._upper_target = proc[:, : C.NUM_UPPER] - bias
     vx, wz, vz = proc[:, C.NUM_UPPER :].unbind(-1)
+    if self.cfg.body_sysid:
+      self._sysid_step(vx, wz, vz)
+      return
     self._lift_vel = (0.5 * vz).unsqueeze(-1).expand(-1, 2)
     if self.cfg.stiff_chassis:
       self._cmd_vel = torch.stack([vx, wz], -1)
@@ -340,14 +451,19 @@ class G1DAction(ActionTerm):
   def apply_actions(self) -> None:
     robot = self._entity
     if self.cfg.stiff_chassis:  # one filter step per physics step
-      self._filt_vel += self._alpha * (self._cmd_vel - self._filt_vel)
+      if not self.cfg.body_sysid:  # which steps its response per control step
+        self._filt_vel += self._alpha * (self._cmd_vel - self._filt_vel)
       fwd, wz = self._filt_vel.unbind(-1)
       yaw = robot.data.joint_pos[:, self.jm.base[2]]
       self._base_vel = torch.stack([fwd * yaw.cos(), fwd * yaw.sin(), wz], -1)
     robot.set_joint_position_target(self._upper_target, joint_ids=self.upper_ids)
     robot.set_joint_velocity_target(self._base_vel, joint_ids=self.base_ids)
     # The lift's gravity feed-forward lives in its actuator.
-    robot.set_joint_velocity_target(self._lift_vel, joint_ids=self.lift_ids)
+    if self.cfg.body_sysid:
+      slide = (0.5 * self._lift_target).unsqueeze(-1).expand(-1, 2)
+      robot.set_joint_position_target(slide, joint_ids=self.lift_ids)
+    else:
+      robot.set_joint_velocity_target(self._lift_vel, joint_ids=self.lift_ids)
 
   def reset(self, env_ids=None) -> None:
     ids = slice(None) if env_ids is None else env_ids
@@ -363,6 +479,10 @@ class G1DActionCfg(ActionTermCfg):
   ``G1DAction``); False keeps the soft TAU drives of SuperMimic-Reproduced. The
   checkpoint records it (``run.json`` "plant"), and evaluation follows it. Training
   the G1-D turns it on unless the command line sets it (``apply_g1d_env_defaults``)."""
+  body_sysid: bool = False
+  """The real robot's chassis response and column height command (see
+  ``G1DAction``); set with the robot's sysid drives by ``use_body_sysid``. Recorded in
+  the checkpoint's "plant"."""
 
   def build(self, env: ManagerBasedRlEnv) -> G1DAction:
     return G1DAction(self, env)
@@ -1190,6 +1310,57 @@ def add_wrist_payload(
     },
   )
   cfg.events["lift_load"] = EventTermCfg(mode="startup", func=lift_carries_its_load)
+
+
+def chassis_response(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  jitter: int,
+  limit_scale: tuple[float, float],
+) -> None:
+  """Reset event: draw each env's body-sysid chassis response for the episode
+  (``G1DAction.randomize_response``)."""
+  if env_ids is None:
+    env_ids = torch.arange(env.num_envs, device=env.device)
+  env.action_manager.get_term("joint_pos").randomize_response(
+    env_ids, jitter, limit_scale
+  )
+
+
+def use_body_sysid(cfg: ManagerBasedRlEnvCfg, randomize: bool = False) -> None:
+  """Train or evaluate on the real robot's body sysid: the action term's chassis
+  response and column height command (``G1DActionCfg.body_sysid``, on the stiff
+  chassis drives) and the robot's waist and column drives (``_actuators``).
+  ``randomize`` draws each episode's chassis response (``chassis_response``); the
+  sim context gives it to the world model and the critic."""
+  cfg.actions["joint_pos"].stiff_chassis = True
+  cfg.actions["joint_pos"].body_sysid = True
+  robot = cfg.scene.entities["robot"]
+  robot.articulation.actuators = get_g1d_robot_cfg(
+    body_sysid=True
+  ).articulation.actuators
+  cfg.events.pop("chassis_response", None)
+  if randomize:
+    cfg.events["chassis_response"] = EventTermCfg(
+      mode="reset",
+      func=chassis_response,
+      params={"jitter": C.SYSID_DELAY_JITTER, "limit_scale": C.SYSID_LIMIT_SCALE},
+    )
+
+
+def apply_plant(
+  cfg: ManagerBasedRlEnvCfg, plant: dict, sim_context: bool = False
+) -> None:
+  """Put ``cfg`` on the plant a checkpoint trained on (its ``run.json`` "plant"). A
+  randomized chassis response keeps its event at the nominal response when
+  ``sim_context`` (the world model reads its columns)."""
+  cfg.actions["joint_pos"].stiff_chassis = plant.get("chassis") in ("stiff", "sysid")
+  if plant.get("chassis") != "sysid":
+    return
+  random = sim_context and plant.get("chassis_response") == "random"
+  use_body_sysid(cfg, randomize=random)
+  if random:
+    cfg.events["chassis_response"].params.update(jitter=0, limit_scale=(1.0, 1.0))
 
 
 def use_hands(

@@ -133,6 +133,15 @@ class SuperMimicRunnerCfg:
   at rest, and the real G1-D reports the column height only. The world model and
   the critic still read it. Training the G1-D sets False unless the command line
   sets it (``apply_g1d_defaults``); runs saved before then read it."""
+  g1d_body_sysid: bool = False
+  """G1-D: train on the real robot's body sysid (``use_body_sysid``, BanzhiFlywheel
+  main's ``g1d_sysid.py``): the chassis command's dead time, gain and accel / decel
+  limits, the column commanded by height, the waist's Unitree gains. The world model
+  also reads the chassis commands still in the dead time (``Dynamics.cmd_dims``)."""
+  g1d_chassis_randomize: bool = True
+  """With ``g1d_body_sysid``: draw each episode's chassis response (dead times +-1
+  control step, accel / decel limits x0.8-1.2, ``chassis_response``); the sim context
+  gives it to the world model and the critic, not to the actor."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):
@@ -277,6 +286,8 @@ def build_world_model(
     hidden_dims=cfg.dynamics_hidden_dims,
     tanh_mask=getattr(action_term, "tanh_mask", None),
     bf16=cfg.dynamics_bf16,
+    cmd_dims=getattr(action_term, "delayed_dims", ()),
+    cmd_history=getattr(action_term, "CMD_HISTORY", 0),
   ).to(device)
 
   return WorldModel(
@@ -476,6 +487,10 @@ class SuperMimicRunner:
         self._representation.proprio_obs_dim(self._num_actions)
       )
     schema["sim_ctx"] = FieldSpec(self._sim_context.output_dim)
+    if self._dynamics.cmd_history:
+      schema["cmd_history"] = FieldSpec(
+        self._dynamics.cmd_history * len(self._dynamics.cmd_dims)
+      )
     if self._num_goal_parts:
       schema["mode"] = FieldSpec(self._num_goal_parts, dtype=torch.bool)
     return schema
@@ -494,6 +509,12 @@ class SuperMimicRunner:
 
     raw_actions = actions.detach().clone()
     prev_action = self.action_manager.action.clone()
+    if self._dynamics.cmd_history:  # the commands still in the plant's dead time
+      term = self.action_manager.get_term(self.action_manager.active_terms[0])
+      extra_fields = {
+        **extra_fields,
+        "cmd_history": term.cmd_history.flatten(1).clone(),
+      }
 
     next_obs, rewards, dones, extras = self.env.step(actions)
 

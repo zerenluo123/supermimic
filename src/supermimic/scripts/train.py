@@ -19,6 +19,7 @@ from supermimic.g1d.env_cfg import (  # noqa: E402
   add_wrist_payload,
   apply_failure_rule,
   apply_reward_rule,
+  use_body_sysid,
   use_hands,
 )
 from supermimic.g1d.representation import ROBOT_FRAME_GOALS  # noqa: E402
@@ -243,6 +244,12 @@ def main() -> None:
     if args.runner.g1d_hands != "dex3":
       use_hands(args.env, args.runner.g1d_hands)
       print(f"[INFO] G1-D hands: {args.runner.g1d_hands}, held by the column")
+    if args.runner.g1d_body_sysid:
+      use_body_sysid(args.env, randomize=args.runner.g1d_chassis_randomize)
+      print(
+        "[INFO] G1-D body sysid: chassis dead time + accel limits, column height, "
+        f"waist gains; chassis response randomized: {args.runner.g1d_chassis_randomize}"
+      )
 
   args.env.commands["motion"].sampling_mode = (
     "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode

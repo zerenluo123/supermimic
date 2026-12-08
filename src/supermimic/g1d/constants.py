@@ -96,7 +96,8 @@ GOAL_MODES = {
 }
 
 # Chassis and column commands are MAX * tanh(a), the same in the simulator and in
-# imagination: a hard clip lets the policy push the raw action far past it.
+# imagination: a hard clip lets the policy push the raw action far past it. With the
+# body sysid the column command is a height, mid + half * tanh(a) over COLUMN_LIMIT.
 VX_MAX, WZ_MAX, VZ_MAX = 1.5, 0.6, 0.0765
 # First-order time constant of the chassis / column velocity drives. A placeholder from
 # supermimic_vibed, not a measurement.
@@ -159,3 +160,26 @@ ANCHOR_POS_NOISE = 0.05
 # With the chassis window, the same odometry error on the robot's own pose: half-width
 # of its x, y (``ANCHOR_POS_NOISE``) and yaw (rad), drawn every step.
 ANCHOR_YAW_NOISE = 0.05
+
+# The real G1-D's body sysid (BanzhiFlywheel env/robot_manager/robot_class/g1d_sysid.py,
+# PR #575, from Unitree's identification): ``body_sysid`` trains on it.
+# Chassis axes (forward speed, yaw rate): command -> dead time -> gain -> accel / decel
+# limit -> first-order lag, stepped once per control step, as the platform does.
+SYSID_DELAY = (0.14, 0.10)  # s
+SYSID_GAIN = (1.0, 0.97)
+SYSID_ACCEL = (0.35, 1.8)  # m/s^2, rad/s^2: speeding up
+SYSID_DECEL = (1.2, 4.0)  # slowing down or reversing
+SYSID_TAU = 0.02  # s
+# Column: an absolute height command, rate limited and kept within SYSID_LIFT_LEAD of
+# the measured height, on stiff position drives (per slide).
+SYSID_LIFT_SPEED = 0.077  # m/s
+SYSID_LIFT_LEAD = 0.01  # m
+SYSID_LIFT_KP, SYSID_LIFT_KD, SYSID_LIFT_EFFORT = 1.0e5, 1.0e3, 5000.0
+# Waist (kp, kd, effort) and both joints' armature.
+SYSID_WAIST_PITCH = (500.0, 12.0, 80.0)
+SYSID_WAIST_YAW = (80.0, 3.0, 30.0)
+SYSID_WAIST_ARMATURE = 0.01
+# Per-episode randomization of the chassis response (``chassis_response`` event):
+# each dead time +- this many control steps, each accel / decel limit times a factor.
+SYSID_DELAY_JITTER = 1
+SYSID_LIMIT_SCALE = (0.8, 1.2)
