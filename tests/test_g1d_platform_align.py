@@ -66,23 +66,32 @@ def test_platform_wuji_glove_is_wuji_glove_with_colliding_hands_and_platform_ran
     name = rigid.joint(j).name
     expected = PLATFORM_RANGES.get(name, rigid.jnt_range[j])
     assert np.allclose(platform.joint(name).range, expected), name
-  hand = re.compile(r"(left|right)_hand_palm_link_col_[01]")
+  hand = re.compile(r"(left|right)_hand_palm_link_col_[0-5]")
   names = {platform.geom(g).name for g in range(platform.ngeom)}
   assert names - {rigid.geom(g).name for g in range(rigid.ngeom)} == {
     n for n in names if hand.fullmatch(n)
   }
+  capsule = mujoco.mjtGeom.mjGEOM_CAPSULE
   for side, y in (("left", 1), ("right", -1)):
     # In the wrist yaw link's frame: the palm box from past the flange to the
-    # straight fingertips, the thumb box above the palm on its side.
+    # knuckles, then a capsule along each straight finger, thumb to pinky.
     offset = np.array([0.0415, 0.003 * y, 0.0])
     palm = platform.geom(f"{side}_hand_palm_link_col_0")
-    thumb = platform.geom(f"{side}_hand_palm_link_col_1")
-    assert palm.type[0] == thumb.type[0] == mujoco.mjtGeom.mjGEOM_BOX
+    assert palm.type[0] == mujoco.mjtGeom.mjGEOM_BOX
     lo, hi = palm.pos + offset - palm.size, palm.pos + offset + palm.size
-    assert 0.07 < lo[0] < 0.08 and 0.26 < hi[0] < 0.27
-    lo, hi = thumb.pos + offset - thumb.size, thumb.pos + offset + thumb.size
-    assert 0.15 < hi[0] < 0.16 and hi[2] > 0.11 and lo[2] > -0.01
-    assert np.sign(thumb.pos[1]) == -y
+    assert 0.07 < lo[0] < 0.08 and 0.16 < hi[0] < 0.18
+    tips = []
+    for i in range(1, 6):
+      g = platform.geom(f"{side}_hand_palm_link_col_{i}")
+      assert g.type[0] == capsule and 0.010 < g.size[0] < 0.014
+      rot = np.zeros(9)
+      mujoco.mju_quat2Mat(rot, g.quat)
+      ends = g.pos + np.outer([-1, 1], rot[2::3] * g.size[1]) + offset
+      tips.append(ends[np.argmax(ends[:, 0])])
+    thumb, *fingers = np.array(tips)
+    assert thumb[2] > 0.09 and all(0.22 < f[0] < 0.26 for f in fingers)
+    # Index to pinky across the palm.
+    assert all(np.diff([f[2] for f in fingers]) < 0)
 
 
 def _rep(**kwargs) -> G1DRepresentation:

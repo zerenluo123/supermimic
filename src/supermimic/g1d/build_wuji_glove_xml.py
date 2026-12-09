@@ -9,8 +9,9 @@ from the platform:
 
 * every joint's range (the shoulders and elbows ``g1d.xml`` narrowed for retargeting);
 * each hand, fingers at their zero (straight, open) pose, as one rigid body in the palm
-  link: its lumped inertia (``WUJI_GLOVE_HANDS``), two collision boxes bounding the
-  meshes (palm with the four fingers, and the thumb), and the meshes as visual geoms;
+  link: its lumped inertia (``WUJI_GLOVE_HANDS``), collision geoms fitted to its meshes
+  (a box bounding the palm, a capsule along each finger), and the meshes as visual
+  geoms;
 * every link's visual meshes, flattened into one directory (``--mesh-dir``'s names),
   which do not ship: training drops them (``load_spec``), a viewer reads them.
 
@@ -36,8 +37,9 @@ HEADER = """
   Assets/Robots/g1d_wuji_hand2_1_with_glove, release 121), written by
   supermimic.g1d.build_wuji_glove_xml from g1d.xml and that robot.urdf: g1d.xml's
   chassis, lift and collision spheres; the platform's joint ranges; each hand rigid
-  (fingers straight) in its palm link, with the hand's lumped inertia and two collision
-  boxes (palm with the four fingers, the thumb). Visual meshes are the platform's.
+  (fingers straight) in its palm link, with the hand's lumped inertia, a collision box
+  on the palm and a collision capsule along each finger. Visual meshes are the
+  platform's.
 """
 
 
@@ -104,10 +106,21 @@ class _Urdf:
     return out
 
 
-def _hand_boxes(urdf_path: Path, side: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-  """Axis-aligned bounds, in the wrist yaw link's frame, of the hand's meshes below it
-  (fingers at 0): ``{"palm": (lo, hi), "thumb": (lo, hi)}``, the palm's with the four
-  fingers and the bridge flange left to the wrist's spheres."""
+FINGERS = ("thumb", "index_finger", "middle_finger", "ring_finger", "pinky")
+
+
+def _part(link: str) -> str:
+  """The hand part a link of the platform's hand belongs to: a finger's links from
+  its knuckle out, the palm the rest (its covers, those over the knuckles too)."""
+  if "palm_cover" in link or link.endswith("proximal_cover"):
+    return "palm"
+  return next((f for f in FINGERS if f in link), "palm")
+
+
+def _hand_points(urdf_path: Path, side: str) -> dict[str, np.ndarray]:
+  """The vertices of the hand's meshes below the wrist yaw link (fingers at 0), in
+  its frame, by ``_part``; the bridge flange and mount are left to the wrist's
+  spheres."""
   text = urdf_path.read_text()
   text = re.sub(
     r"(<robot[^>]*>)",
@@ -125,7 +138,7 @@ def _hand_boxes(urdf_path: Path, side: str) -> dict[str, tuple[np.ndarray, np.nd
   mujoco.mj_forward(m, d)
   wrist = m.body(f"{side}_wrist_yaw_link").id
   rot, origin = d.xmat[wrist].reshape(3, 3), d.xpos[wrist]
-  parts: dict[str, list[np.ndarray]] = {"palm": [], "thumb": []}
+  parts: dict[str, list[np.ndarray]] = {}
   for g in range(m.ngeom):
     if m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
       continue
@@ -140,10 +153,21 @@ def _hand_boxes(urdf_path: Path, side: str) -> dict[str, tuple[np.ndarray, np.nd
     mid = m.geom_dataid[g]
     vert = m.mesh_vert[m.mesh_vertadr[mid] : m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
     world = d.geom_xpos[g] + vert @ d.geom_xmat[g].reshape(3, 3).T
-    parts["thumb" if "thumb" in name else "palm"].append((world - origin) @ rot)
-  return {
-    k: (np.concatenate(v).min(0), np.concatenate(v).max(0)) for k, v in parts.items()
-  }
+    parts.setdefault(_part(name), []).append((world - origin) @ rot)
+  return {k: np.concatenate(v) for k, v in parts.items()}
+
+
+def _capsule(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+  """``(from, to, radius)`` of a capsule along ``points``' principal axis, from end to
+  end, holding all but the farthest 1% from it (the joint knobs that stick out of
+  the glove, which a capsule holding them would make 2-3 mm thicker all along)."""
+  center = points.mean(0)
+  axis = np.linalg.svd(points - center, full_matrices=False)[2][0]
+  t = (points - center) @ axis
+  off_axis = np.linalg.norm(points - center - np.outer(t, axis), axis=1)
+  radius = float(np.percentile(off_axis, 99))
+  lo, hi = t.min() + radius, t.max() - radius
+  return center + lo * axis, center + hi * axis, radius
 
 
 def main(asset_dir: Path, out: Path = OUT, mesh_dir: Path | None = None) -> None:
@@ -243,21 +267,20 @@ def main(asset_dir: Path, out: Path = OUT, mesh_dir: Path | None = None) -> None
         p, q = _compose(lp - palm_pos, lq, vp, vq)
         add_visual(palm, file, p, q)
     visuals = list(palm)[before:]
-    boxes = _hand_boxes(urdf_path, side)
-    for i, part in enumerate(("palm", "thumb")):
-      lo, hi = (b - palm_pos for b in boxes[part])
-      ET.SubElement(
-        palm,
-        "geom",
-        {
-          "class": "collision",
-          "name": f"{side}_hand_palm_link_col_{i}",
-          "pos": _fmt((lo + hi) / 2),
-          "quat": "1 0 0 0",
-          "type": "box",
-          "size": _fmt((hi - lo) / 2),
-        },
+    points = {k: v - palm_pos for k, v in _hand_points(urdf_path, side).items()}
+    lo, hi = points["palm"].min(0), points["palm"].max(0)
+    geoms = [
+      {"pos": _fmt((lo + hi) / 2), "quat": "1 0 0 0", "type": "box"}
+      | {"size": _fmt((hi - lo) / 2)}
+    ]
+    for finger in FINGERS:
+      start, end, radius = _capsule(points[finger])
+      geoms.append(
+        {"type": "capsule", "fromto": _fmt([*start, *end]), "size": f"{radius:.6g}"}
       )
+    for i, geom in enumerate(geoms):
+      name = f"{side}_hand_palm_link_col_{i}"
+      ET.SubElement(palm, "geom", {"class": "collision", "name": name, **geom})
     insert_visuals(palm, visuals)
   for f in sorted(files, key=str.lower):
     ET.SubElement(asset, "mesh", {"name": Path(f).stem, "file": f})

@@ -4,8 +4,9 @@
   Assets/Robots/g1d_wuji_hand2_1_with_glove, release 121), written by
   supermimic.g1d.build_wuji_glove_xml from g1d.xml and that robot.urdf: g1d.xml's
   chassis, lift and collision spheres; the platform's joint ranges; each hand rigid
-  (fingers straight) in its palm link, with the hand's lumped inertia and two collision
-  boxes (palm with the four fingers, the thumb). Visual meshes are the platform's.
+  (fingers straight) in its palm link, with the hand's lumped inertia, a collision box
+  on the palm and a collision capsule along each finger. Visual meshes are the
+  platform's.
 -->
   <compiler angle="radian" meshdir="meshes" autolimits="true" />
   <size memory="256M" />
@@ -247,7 +248,7 @@
                                 <body name="left_hand_palm_link" pos="0.0415 0.003 0" quat="1 0 0 0">
                                   <inertial pos="0.101833 0.001431 0.006539" quat="0.750535 -0.657991 0.013274 0.059738" mass="0.7338" diaginertia="0.000815012 0.00203146 0.00272768" />
                                   <site name="left_hand_palm_link_site" pos="0 0 0" size="0.01" group="4" />
-                                  <geom class="collision" name="left_hand_palm_link_col_0" pos="0.127849 -0.00871994 -0.00397" quat="1 0 0 0" type="box" size="0.0947671 0.028919 0.0561361" />
+                                  <geom class="collision" name="left_hand_palm_link_col_0" pos="0.0806675 -0.00974659 0.00216729" quat="1 0 0 0" type="box" size="0.0475859 0.0282465 0.0496966" />
                                   <geom class="visual" pos="0.0415015 0 0.00300066" quat="0.707107 5.77648e-06 -0.707107 -5.77648e-06" type="mesh" mesh="m_42afb027ff29_l_palm_ring_cover" />
                                   <geom class="visual" pos="0.0415015 0 0.00300066" quat="0.707107 5.77648e-06 -0.707107 -5.77648e-06" type="mesh" mesh="m_561886c199a7_l_palm_middle_cover" />
                                   <geom class="visual" pos="0.0415015 0 0.00300066" quat="0.707107 5.77648e-06 -0.707107 -5.77648e-06" type="mesh" mesh="m_934d8ea05844_l_palm_index_cover" />
@@ -297,7 +298,11 @@
                                   <geom class="visual" pos="0.0415015 0 0.00300066" quat="0.707107 5.77648e-06 -0.707107 -5.77648e-06" type="mesh" mesh="m_cc3944120241_l_wrist" />
                                   <geom class="visual" pos="0.013 0 0" quat="0.707107 0 -0.707107 0" type="mesh" mesh="m_06e1892995b5_l_mount" />
                                   <geom class="visual" pos="0.013 0 0" quat="0.707107 0 -0.707107 0" type="mesh" mesh="wuji_bridge_flange_13mm" />
-                                  <geom class="collision" name="left_hand_palm_link_col_1" pos="0.0746344 -0.0183414 0.056758" quat="1 0 0 0" type="box" size="0.0415527 0.0196517 0.0601037" />
+                                  <geom class="collision" name="left_hand_palm_link_col_1" type="capsule" fromto="0.0552227 -0.0128082 0.0245145 0.105948 -0.0189397 0.103389" size="0.0127288" />
+                                  <geom class="collision" name="left_hand_palm_link_col_2" type="capsule" fromto="0.116543 7.30268e-06 0.0287512 0.204424 0.00812975 0.0444355" size="0.0127182" />
+                                  <geom class="collision" name="left_hand_palm_link_col_3" type="capsule" fromto="0.121261 0.00503 0.00660979 0.210447 0.0138721 0.00827785" size="0.0127182" />
+                                  <geom class="collision" name="left_hand_palm_link_col_4" type="capsule" fromto="0.113346 0.00217772 -0.0149089 0.202144 0.0085862 -0.0253465" size="0.0127182" />
+                                  <geom class="collision" name="left_hand_palm_link_col_5" type="capsule" fromto="0.103591 -0.00268829 -0.0334328 0.185075 0.0031059 -0.0523528" size="0.0125431" />
                                 </body>
                               </body>
                             </body>
@@ -352,7 +357,7 @@
                                 <body name="right_hand_palm_link" pos="0.0415 -0.003 0" quat="1 0 0 0">
                                   <inertial pos="0.101834 -0.001431 0.006539" quat="0.750533 0.657993 0.013277 -0.059741" mass="0.7338" diaginertia="0.000815006 0.00203141 0.00272762" />
                                   <site name="right_hand_palm_link_site" pos="0 0 0" size="0.01" group="4" />
-                                  <geom class="collision" name="right_hand_palm_link_col_0" pos="0.127849 0.00871994 -0.00397" quat="1 0 0 0" type="box" size="0.0947671 0.028919 0.0561361" />
+                                  <geom class="collision" name="right_hand_palm_link_col_0" pos="0.0806675 0.0097466 0.00216729" quat="1 0 0 0" type="box" size="0.0475859 0.0282465 0.0496966" />
                                   <geom class="visual" pos="0.0414983 0 0.00300045" quat="0.707107 -5.77648e-06 -0.707107 5.77648e-06" type="mesh" mesh="m_2748548b1eb0_r_palm_ring_cover" />
                                   <geom class="visual" pos="0.0414983 0 0.00300045" quat="0.707107 -5.77648e-06 -0.707107 5.77648e-06" type="mesh" mesh="m_302a55c2e4bc_r_palm_middle_cover" />
                                   <geom class="visual" pos="0.0414983 0 0.00300045" quat="0.707107 -5.77648e-06 -0.707107 5.77648e-06" type="mesh" mesh="m_3d3d57bcc36f_r_palm_index_cover" />
@@ -402,7 +407,11 @@
                                   <geom class="visual" pos="0.0414983 0 0.00300045" quat="0.707107 -5.77648e-06 -0.707107 5.77648e-06" type="mesh" mesh="m_ece3f36af8ed_r_wrist" />
                                   <geom class="visual" pos="0.013 0 0" quat="0.707107 0 -0.707107 0" type="mesh" mesh="m_817b1b03c622_r_mount" />
                                   <geom class="visual" pos="0.013 0 0" quat="0.707107 0 -0.707107 0" type="mesh" mesh="wuji_bridge_flange_13mm" />
-                                  <geom class="collision" name="right_hand_palm_link_col_1" pos="0.0746344 0.0183414 0.0567642" quat="1 0 0 0" type="box" size="0.0415527 0.0196517 0.0600976" />
+                                  <geom class="collision" name="right_hand_palm_link_col_1" type="capsule" fromto="0.0552356 0.0127974 0.0245028 0.105937 0.018962 0.103397" size="0.012727" />
+                                  <geom class="collision" name="right_hand_palm_link_col_2" type="capsule" fromto="0.116525 -2.7011e-05 0.0287206 0.204446 -0.00813869 0.0444369" size="0.0126952" />
+                                  <geom class="collision" name="right_hand_palm_link_col_3" type="capsule" fromto="0.121239 -0.00504672 0.00658036 0.210469 -0.013881 0.00827515" size="0.0126952" />
+                                  <geom class="collision" name="right_hand_palm_link_col_4" type="capsule" fromto="0.11332 -0.00219308 -0.0149363 0.202165 -0.00859421 -0.0253526" size="0.0126952" />
+                                  <geom class="collision" name="right_hand_palm_link_col_5" type="capsule" fromto="0.103517 0.00266788 -0.0335466 0.185108 -0.00312139 -0.0523671" size="0.0125053" />
                                 </body>
                               </body>
                             </body>
