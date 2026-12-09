@@ -82,7 +82,11 @@ WUJI_GLOVE_HANDS = {
   ),
 }
 RIGID_HANDS = {"sharpa_wave": SHARPA_WAVE_HANDS, "wuji_glove": WUJI_GLOVE_HANDS}
-HANDS = ("dex3", *RIGID_HANDS)
+# The platform's G1-D with these hands as one model (``build_wuji_glove_xml``): the
+# hands collide (a palm-and-fingers box and a thumb box each) and the joint ranges are
+# the platform's, the shoulders and elbows wider than g1d.xml's.
+PLATFORM_WUJI_GLOVE = "platform_wuji_glove"
+HANDS = ("dex3", *RIGID_HANDS, PLATFORM_WUJI_GLOVE)
 
 
 def _use_rigid_hands(spec: mujoco.MjSpec, hands: dict[str, dict]) -> None:
@@ -103,10 +107,12 @@ def load_spec(visual_mesh_dir: str | None = None, hands: str = "dex3") -> mujoco
   ``visual_mesh_dir`` (a directory with the XML's visual STL meshes, which do not
   ship) keeps the visual geoms, for viewing; they collide with nothing.
   ``hands``: ``dex3`` (the XML's), ``sharpa_wave`` (``SHARPA_WAVE_HANDS``) or
-  ``wuji_glove`` (``WUJI_GLOVE_HANDS``); the rigid hands keep the Dex3 palm geoms."""
+  ``wuji_glove`` (``WUJI_GLOVE_HANDS``), which keep the Dex3 palm geoms, or
+  ``platform_wuji_glove`` (``g1d_wuji_glove.xml``, ``PLATFORM_WUJI_GLOVE``)."""
   if hands not in HANDS:
     raise ValueError(f"hands {hands!r}: one of {HANDS}")
-  spec = mujoco.MjSpec.from_file(str(C.G1D_XML))
+  xml = C.G1D_WUJI_GLOVE_XML if hands == PLATFORM_WUJI_GLOVE else C.G1D_XML
+  spec = mujoco.MjSpec.from_file(str(xml))
   if hands in RIGID_HANDS:
     _use_rigid_hands(spec, RIGID_HANDS[hands])
   for g in list(spec.geoms):

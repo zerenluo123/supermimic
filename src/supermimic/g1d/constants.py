@@ -14,6 +14,7 @@ from pathlib import Path
 
 ASSET_DIR = Path(__file__).resolve().parents[1] / "assets" / "g1d"
 G1D_XML = ASSET_DIR / "g1d.xml"
+G1D_WUJI_GLOVE_XML = ASSET_DIR / "g1d_wuji_glove.xml"
 
 BASE_JOINTS = ("base_x_joint", "base_y_joint", "base_yaw_joint")
 LIFT_JOINTS = ("LZ_mt_Joint", "LZ_it_Joint")

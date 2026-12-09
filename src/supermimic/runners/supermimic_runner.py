@@ -121,10 +121,14 @@ class SuperMimicRunnerCfg:
   wrist's load from the sim context, the actor does not. 0: no payload. Training
   the G1-D sets 2 unless the command line sets it
   (``apply_g1d_end_effector_defaults``)."""
-  g1d_hands: Literal["dex3", "sharpa_wave", "wuji_glove"] = "dex3"
+  g1d_hands: Literal["dex3", "sharpa_wave", "wuji_glove", "platform_wuji_glove"] = (
+    "dex3"
+  )
   """G1-D hands (``load_spec``): the XML's Dex3 ones, or the simulation platform's
   Sharpa Wave (1.31 kg) or gloved Wuji Hand 2.1 (0.73 kg) hands, each a rigid body
-  on the same flange that the column holds (``use_hands``). Training the G1-D sets ``sharpa_wave`` unless the command
+  on the same flange that the column holds (``use_hands``); ``platform_wuji_glove``
+  is the platform's robot with the Wuji hands as one model, whose hands collide and
+  whose shoulders and elbows have the platform's (wider) ranges. Training the G1-D sets ``sharpa_wave`` unless the command
   line sets it (``apply_g1d_defaults``); runs saved before then trained on Dex3."""
   g1d_actor_column_vel: bool = True
   """G1-D: the actor reads the column velocity (one dim of its proprio joint

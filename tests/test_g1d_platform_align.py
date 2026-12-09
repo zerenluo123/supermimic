@@ -8,6 +8,7 @@ import re
 from types import SimpleNamespace
 
 import mujoco
+import numpy as np
 import pytest
 import torch
 
@@ -22,8 +23,20 @@ from supermimic.g1d.robot import (
 from supermimic.sim_context import OdometryDelaySpec, SimContext
 from tests.test_g1d_urr_goal import _motion, _robot_state
 
+# The platform's (and Unitree's) ranges, where g1d.xml's are narrower.
+PLATFORM_RANGES = {
+  "left_shoulder_pitch_joint": (-3.0892, 2.6704),
+  "right_shoulder_pitch_joint": (-3.0892, 2.6704),
+  "left_shoulder_roll_joint": (-1.5882, 2.2515),
+  "right_shoulder_roll_joint": (-2.2515, 1.5882),
+  "left_shoulder_yaw_joint": (-2.618, 2.618),
+  "right_shoulder_yaw_joint": (-2.618, 2.618),
+  "left_elbow_joint": (-1.0472, 2.0944),
+  "right_elbow_joint": (-1.0472, 2.0944),
+}
 
-@pytest.mark.parametrize("hands", ["dex3", "wuji_glove"])
+
+@pytest.mark.parametrize("hands", ["dex3", "wuji_glove", "platform_wuji_glove"])
 def test_self_collision_leaves_the_default_pose_untouched(hands):
   spec = load_spec(None, hands)
   pattern = re.compile(COLLISION_GEOMS)
@@ -39,6 +52,37 @@ def test_self_collision_leaves_the_default_pose_untouched(hands):
         data.qpos[model.jnt_qposadr[j]] = q
   mujoco.mj_forward(model, data)
   assert data.ncon == 0
+
+
+def test_platform_wuji_glove_is_wuji_glove_with_colliding_hands_and_platform_ranges():
+  rigid = load_spec(None, "wuji_glove").compile()
+  platform = load_spec(None, "platform_wuji_glove").compile()
+  assert [rigid.body(b).name for b in range(rigid.nbody)] == [
+    platform.body(b).name for b in range(platform.nbody)
+  ]
+  for attr in ("body_pos", "body_quat", "body_mass", "body_ipos", "body_inertia"):
+    assert np.allclose(getattr(rigid, attr), getattr(platform, attr), atol=1e-6), attr
+  for j in range(rigid.njnt):
+    name = rigid.joint(j).name
+    expected = PLATFORM_RANGES.get(name, rigid.jnt_range[j])
+    assert np.allclose(platform.joint(name).range, expected), name
+  hand = re.compile(r"(left|right)_hand_palm_link_col_[01]")
+  names = {platform.geom(g).name for g in range(platform.ngeom)}
+  assert names - {rigid.geom(g).name for g in range(rigid.ngeom)} == {
+    n for n in names if hand.fullmatch(n)
+  }
+  for side, y in (("left", 1), ("right", -1)):
+    # In the wrist yaw link's frame: the palm box from past the flange to the
+    # straight fingertips, the thumb box above the palm on its side.
+    offset = np.array([0.0415, 0.003 * y, 0.0])
+    palm = platform.geom(f"{side}_hand_palm_link_col_0")
+    thumb = platform.geom(f"{side}_hand_palm_link_col_1")
+    assert palm.type[0] == thumb.type[0] == mujoco.mjtGeom.mjGEOM_BOX
+    lo, hi = palm.pos + offset - palm.size, palm.pos + offset + palm.size
+    assert 0.07 < lo[0] < 0.08 and 0.26 < hi[0] < 0.27
+    lo, hi = thumb.pos + offset - thumb.size, thumb.pos + offset + thumb.size
+    assert 0.15 < hi[0] < 0.16 and hi[2] > 0.11 and lo[2] > -0.01
+    assert np.sign(thumb.pos[1]) == -y
 
 
 def _rep(**kwargs) -> G1DRepresentation:
