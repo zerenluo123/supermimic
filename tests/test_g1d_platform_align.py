@@ -79,7 +79,8 @@ def test_platform_wuji_glove_is_wuji_glove_with_colliding_hands_and_platform_ran
     palm = platform.geom(f"{side}_hand_palm_link_col_0")
     assert palm.type[0] == mujoco.mjtGeom.mjGEOM_BOX
     lo, hi = palm.pos + offset - palm.size, palm.pos + offset + palm.size
-    assert 0.07 < lo[0] < 0.08 and 0.16 < hi[0] < 0.18
+    assert 0.08 < lo[0] < 0.09 and 0.16 < hi[0] < 0.17
+    assert np.all(2 * palm.size < [0.085, 0.035, 0.09])
     tips = []
     for i in range(1, 6):
       g = platform.geom(f"{side}_hand_palm_link_col_{i}")

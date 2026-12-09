@@ -10,8 +10,7 @@ from the platform:
 * every joint's range (the shoulders and elbows ``g1d.xml`` narrowed for retargeting);
 * each hand, fingers at their zero (straight, open) pose, as one rigid body in the palm
   link: its lumped inertia (``WUJI_GLOVE_HANDS``), collision geoms fitted to its meshes
-  (a box bounding the palm, a capsule along each finger), and the meshes as visual
-  geoms;
+  (a box on the palm, a capsule along each finger), and the meshes as visual geoms;
 * every link's visual meshes, flattened into one directory (``--mesh-dir``'s names),
   which do not ship: training drops them (``load_spec``), a viewer reads them.
 
@@ -268,7 +267,9 @@ def main(asset_dir: Path, out: Path = OUT, mesh_dir: Path | None = None) -> None
         add_visual(palm, file, p, q)
     visuals = list(palm)[before:]
     points = {k: v - palm_pos for k, v in _hand_points(urdf_path, side).items()}
-    lo, hi = points["palm"].min(0), points["palm"].max(0)
+    # The middle 90% of the palm's vertices along each axis: the palm without the
+    # thumb's root (the thumb's capsule) or the covers' rims.
+    lo, hi = np.percentile(points["palm"], [5, 95], axis=0)
     geoms = [
       {"pos": _fmt((lo + hi) / 2), "quat": "1 0 0 0", "type": "box"}
       | {"size": _fmt((hi - lo) / 2)}
