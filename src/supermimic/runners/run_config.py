@@ -10,12 +10,19 @@ from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
 
 # Defaults that changed since runs began saving them, by representation: what a
 # run saved before the field existed was trained with. G1-D training defaults to
-# the Sharpa Wave hands and no actor column velocity (``apply_g1d_defaults``).
+# the platform's robot with its Wuji glove hands, no actor column velocity, the
+# body sysid, late odometry and a noised goal (``apply_g1d_defaults``).
 _OLD_DEFAULTS = {
   "g1d": {
     "g1d_urr_body_point": "chest",
     "g1d_hands": "dex3",
     "g1d_actor_column_vel": True,
+    "g1d_body_sysid": False,
+    "g1d_chassis_exact_lag": False,
+    "g1d_waist_vel_limit": 0.0,
+    "g1d_self_collision": False,
+    "g1d_odometry_delay": (0, 0),
+    "g1d_goal_noise": 0.0,
   }
 }
 

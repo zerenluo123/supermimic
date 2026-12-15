@@ -52,9 +52,13 @@ command to retrain it.
 |---|---|---|
 | `g1d-v0.1.0` | Dex3 hands; the actor reads the column velocity; hidden wrist payload up to 2 kg; palm kernel 0.5 | job 26325, step 70k (code 236b744, the same recipe set by flags) |
 | `g1d-v0.2.0` | as `g1d-v0.1.0`, on the simulation platform's Sharpa Wave hands, with an actor that does not read the column velocity | job 32053, step 70k (code 644a57b, the same recipe set by flags) |
+| `g1d-v0.3.0` | as `g1d-v0.2.0`, on the simulation platform's robot with its Wuji glove hands as one model (colliding hands, the platform's wider shoulder and elbow ranges) and self-collision; on the real robot's body sysid (chassis dead time and accel / decel limits, drawn per episode; the column commanded by height; the waist's gains) with the chassis lag stepped exactly and the waist speed limited to 5 rad/s; the actor builds its goal from odometry 4-6 control steps late, with noise of 0.05 on it | job 38889, step 90k (code 0d7c655, the same recipe set by flags, on the 1349 h library with the chassis replanned to the real robot's accel limits, `-sysidbase`) |
 
-On a later tag, `--runner.g1d-hands dex3 --runner.g1d-actor-column-vel True`
-trains the `g1d-v0.1.0` recipe again. Saved checkpoints always load with the
+On a later tag, `--runner.g1d-hands sharpa_wave --runner.g1d-self-collision False
+--runner.g1d-body-sysid False --runner.g1d-waist-vel-limit 0
+--runner.g1d-odometry-delay "(0,0)" --runner.g1d-goal-noise 0` trains the `g1d-v0.2.0`
+recipe again, and with `--runner.g1d-hands dex3 --runner.g1d-actor-column-vel True`
+for its hands the `g1d-v0.1.0` recipe. Saved checkpoints always load with the
 settings they were trained with.
 
 ## G1-D offline replay

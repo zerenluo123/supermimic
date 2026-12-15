@@ -128,8 +128,9 @@ class SuperMimicRunnerCfg:
   Sharpa Wave (1.31 kg) or gloved Wuji Hand 2.1 (0.73 kg) hands, each a rigid body
   on the same flange that the column holds (``use_hands``); ``platform_wuji_glove``
   is the platform's robot with the Wuji hands as one model, whose hands collide and
-  whose shoulders and elbows have the platform's (wider) ranges. Training the G1-D sets ``sharpa_wave`` unless the command
-  line sets it (``apply_g1d_defaults``); runs saved before then trained on Dex3."""
+  whose shoulders and elbows have the platform's (wider) ranges. Training the G1-D
+  sets ``platform_wuji_glove`` unless the command line sets it
+  (``apply_g1d_defaults``); runs saved before this field existed trained on Dex3."""
   g1d_actor_column_vel: bool = True
   """G1-D: the actor reads the column velocity (one dim of its proprio joint
   velocities). False withholds it (``MultiEncoderAE.withheld_obs_dims``): the
@@ -141,30 +142,39 @@ class SuperMimicRunnerCfg:
   """G1-D: train on the real robot's body sysid (``use_body_sysid``, BanzhiFlywheel
   main's ``g1d_sysid.py``): the chassis command's dead time, gain and accel / decel
   limits, the column commanded by height, the waist's Unitree gains. The world model
-  also reads the chassis commands still in the dead time (``Dynamics.cmd_dims``)."""
+  also reads the chassis commands still in the dead time (``Dynamics.cmd_dims``).
+  Training the G1-D sets True unless the command line sets it
+  (``apply_g1d_defaults``)."""
   g1d_chassis_randomize: bool = True
   """With ``g1d_body_sysid``: draw each episode's chassis response (dead times +-1
   control step, accel / decel limits x0.8-1.2, ``chassis_response``); the sim context
   gives it to the world model and the critic, not to the actor."""
   g1d_chassis_exact_lag: bool = False
   """With ``g1d_body_sysid``: the chassis's 0.02 s first-order lag stepped exactly
-  over the control step (``G1DActionCfg.chassis_exact_lag``) rather than skipped."""
+  over the control step (``G1DActionCfg.chassis_exact_lag``) rather than skipped.
+  Training the G1-D on the body sysid sets True unless the command line sets it
+  (``apply_g1d_defaults``)."""
   g1d_waist_vel_limit: float = 0.0
   """G1-D: clamp the waist joints' speed (rad/s) every physics step
-  (``G1DActionCfg.waist_vel_limit``; the platform's is 5); 0: no limit."""
+  (``G1DActionCfg.waist_vel_limit``; the platform's is 5); 0: no limit. Training the
+  G1-D sets 5 unless the command line sets it (``apply_g1d_defaults``)."""
   g1d_self_collision: bool = False
   """G1-D: the robot's collision geoms touch each other (``use_self_collision``), as
-  SuperMimic's G1 and ScaleBFM's do and the platform's robot does by default."""
+  SuperMimic's G1 and ScaleBFM's do and the platform's robot does by default.
+  Training the G1-D sets True unless the command line sets it
+  (``apply_g1d_defaults``)."""
   g1d_odometry_delay: tuple[int, int] = (0, 0)
   """G1-D: build the actor's goal from the robot's pose this many control steps ago,
   each episode drawing a whole number in the range (``use_odometry_delay``; the real
   robot's odometry is about 0.105 s late); evaluation uses the middle. (0, 0): the
-  current pose."""
+  current pose. Training the G1-D with the chassis window sets (4, 6) unless the
+  command line sets it (``apply_g1d_defaults``)."""
   g1d_goal_noise: float = 0.0
   """G1-D robot-frame goal: uniform noise of this half-width on every entry of the
   actor's goal while training, as ScaleBFM's actor reads its targets (0.05 on
   target_body_pos / _pos_rel / _rot / _rot_rel); the critic reads the clean goal.
-  0: none."""
+  0: none. Training the G1-D on a robot-frame goal sets 0.05 unless the command line
+  sets it (``apply_g1d_defaults``)."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):

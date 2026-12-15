@@ -1,7 +1,8 @@
 """The G1-D trains on proprio with a 10-frame history, the planar diff-drive chassis,
 narrow reward kernels, an averaged actor, the next 10 goal frames, ScaleBFM's robot-frame
 goal in the full / three-point modes, a critic that reads the URR keypoints, the
-simulation platform's Sharpa Wave hands and an actor without the column velocity, the
+simulation platform's robot (its Wuji glove hands, self-collision, the real robot's body
+sysid, late odometry, a noised goal) and an actor without the column velocity, the
 stiff chassis and the world-frame reward unless told otherwise."""
 
 from __future__ import annotations
@@ -65,10 +66,81 @@ def test_g1d_keeps_an_explicit_chassis_choice(args, expected):
   assert (cfg.g1d_planar_chassis, cfg.g1d_diff_drive) == expected
 
 
+def _platform_settings(cfg: SuperMimicRunnerCfg) -> tuple:
+  return (
+    cfg.g1d_hands,
+    cfg.g1d_actor_column_vel,
+    cfg.g1d_self_collision,
+    cfg.g1d_body_sysid,
+    cfg.g1d_chassis_exact_lag,
+    cfg.g1d_waist_vel_limit,
+    tuple(cfg.g1d_odometry_delay),
+    cfg.g1d_goal_noise,
+  )
+
+
 def test_g1d_defaults_train_the_platform_robot():
   cfg = SuperMimicRunnerCfg()
   apply_g1d_defaults(cfg, [])
-  assert (cfg.g1d_hands, cfg.g1d_actor_column_vel) == ("sharpa_wave", False)
+  assert _platform_settings(cfg) == (
+    "platform_wuji_glove",
+    False,
+    True,
+    True,
+    True,
+    5.0,
+    (4, 6),
+    0.05,
+  )
+
+
+@pytest.mark.parametrize(
+  "args",
+  [
+    [
+      "--runner.g1d-hands",
+      "sharpa_wave",
+      "--runner.g1d-self-collision",
+      "False",
+      "--runner.g1d-body-sysid",
+      "False",
+      "--runner.g1d-waist-vel-limit",
+      "0",
+      "--runner.g1d-odometry-delay",
+      "(0,0)",
+      "--runner.g1d-goal-noise",
+      "0",
+    ],
+    [
+      "--runner.g1d_hands=sharpa_wave",
+      "--runner.g1d_self_collision=False",
+      "--runner.g1d_body_sysid=False",
+      "--runner.g1d_waist_vel_limit=0",
+      "--runner.g1d_odometry_delay=(0,0)",
+      "--runner.g1d_goal_noise=0",
+    ],
+  ],
+)
+def test_g1d_keeps_the_explicit_sharpa_wave_recipe(args):
+  """``g1d-v0.2.0``'s recipe; off the body sysid, the chassis lag is not exact."""
+  cfg = SuperMimicRunnerCfg(g1d_hands="sharpa_wave")  # as tyro parses the args
+  apply_g1d_defaults(cfg, args)
+  assert _platform_settings(cfg) == (
+    "sharpa_wave",
+    False,
+    False,
+    False,
+    False,
+    0.0,
+    (0, 0),
+    0.0,
+  )
+
+
+def test_g1d_noises_and_delays_only_a_robot_frame_goal():
+  cfg = SuperMimicRunnerCfg()  # the joints goal: no chassis window
+  apply_g1d_defaults(cfg, ["--runner.g1d-actor-goal", "joints"])
+  assert (cfg.g1d_goal_noise, tuple(cfg.g1d_odometry_delay)) == (0.0, (0, 0))
 
 
 @pytest.mark.parametrize(

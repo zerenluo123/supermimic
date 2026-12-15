@@ -78,8 +78,14 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
   in two modes, whole body 0.6 and three points 0.4 (``g1d_goal_modes``); the critic
   also reads the URR keypoints (``g1d_critic_urr``), computed on use rather than
   tabulated (``g1d_urr_table`` False), as a 1349 h library's table does not fit.
-  It is the simulation platform's robot: Sharpa Wave hands (``g1d_hands``) and an
-  actor that does not read the column velocity (``g1d_actor_column_vel`` False).
+  It is the simulation platform's robot: its Wuji glove hands as one model
+  (``g1d_hands`` ``platform_wuji_glove``), whose geoms collide
+  (``g1d_self_collision``), on the real robot's body sysid (``g1d_body_sysid``)
+  with the chassis lag stepped exactly (``g1d_chassis_exact_lag``) and the
+  platform's waist speed limit (``g1d_waist_vel_limit`` 5 rad/s). Its actor does
+  not read the column velocity (``g1d_actor_column_vel`` False), builds its goal
+  from odometry 4-6 control steps late (``g1d_odometry_delay``) and reads a
+  robot-frame goal noised as ScaleBFM's (``g1d_goal_noise`` 0.05).
   Fills in what the command line leaves at the G1 defaults and refuses
   ``--runner.actor-obs rep_state``."""
   if runner.representation == "gencoord":
@@ -129,6 +135,14 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
     if not runner.g1d_goal_modes and not _passed(args, "--runner.g1d-goal-modes"):
       runner.g1d_goal_modes = {"full": 0.6, "three_point": 0.4}
       print("[INFO] G1-D goal modes: full 0.6, three_point 0.4")
+    if runner.g1d_goal_noise == 0.0 and not _passed(args, "--runner.g1d-goal-noise"):
+      runner.g1d_goal_noise = 0.05
+  if (
+    runner.g1d_chassis_window
+    and not any(runner.g1d_odometry_delay)
+    and not _passed(args, "--runner.g1d-odometry-delay")
+  ):
+    runner.g1d_odometry_delay = (4, 6)
   if not runner.g1d_critic_urr and not _passed(args, "--runner.g1d-critic-urr"):
     runner.g1d_critic_urr = True
     print("[INFO] G1-D critic: URR keypoints")
@@ -136,10 +150,24 @@ def apply_g1d_defaults(runner: SuperMimicRunnerCfg, args: list[str]) -> None:
     runner.g1d_urr_table = False
     print("[INFO] G1-D URR keypoints: computed on use")
   if runner.g1d_hands == "dex3" and not _passed(args, "--runner.g1d-hands"):
-    runner.g1d_hands = "sharpa_wave"
+    runner.g1d_hands = "platform_wuji_glove"
   if runner.g1d_actor_column_vel and not _passed(args, "--runner.g1d-actor-column-vel"):
     runner.g1d_actor_column_vel = False
     print("[INFO] G1-D actor: without the column velocity")
+  if not runner.g1d_self_collision and not _passed(args, "--runner.g1d-self-collision"):
+    runner.g1d_self_collision = True
+  if not runner.g1d_body_sysid and not _passed(args, "--runner.g1d-body-sysid"):
+    runner.g1d_body_sysid = True
+  if (
+    runner.g1d_body_sysid
+    and not runner.g1d_chassis_exact_lag
+    and not _passed(args, "--runner.g1d-chassis-exact-lag")
+  ):
+    runner.g1d_chassis_exact_lag = True
+  if runner.g1d_waist_vel_limit == 0.0 and not _passed(
+    args, "--runner.g1d-waist-vel-limit"
+  ):
+    runner.g1d_waist_vel_limit = 5.0
 
 
 def apply_g1d_env_defaults(env: ManagerBasedRlEnvCfg, args: list[str]) -> None:

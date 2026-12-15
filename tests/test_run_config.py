@@ -84,6 +84,37 @@ def test_runs_saved_before_the_platform_robot_load_dex3_with_column_velocity():
   assert (cfg.g1d_hands, cfg.g1d_actor_column_vel) == ("sharpa_wave", False)
 
 
+_ALIGNMENT = {
+  "g1d_body_sysid": True,
+  "g1d_chassis_exact_lag": True,
+  "g1d_waist_vel_limit": 5.0,
+  "g1d_self_collision": True,
+  "g1d_odometry_delay": (4, 6),
+  "g1d_goal_noise": 0.05,
+}
+
+
+def test_runs_saved_before_the_platform_alignment_load_without_it():
+  """G1-D runs saved before the body sysid and the platform's alignment switches
+  existed (32053) trained without them."""
+  raw = _serialized(SuperMimicRunnerCfg(representation="g1d"))
+  for name in _ALIGNMENT:
+    del raw[name]
+  cfg = load_runner_cfg({"runner_cfg": raw})
+  assert {name: getattr(cfg, name) for name in _ALIGNMENT} == {
+    "g1d_body_sysid": False,
+    "g1d_chassis_exact_lag": False,
+    "g1d_waist_vel_limit": 0.0,
+    "g1d_self_collision": False,
+    "g1d_odometry_delay": (0, 0),
+    "g1d_goal_noise": 0.0,
+  }
+  # Saved, they are kept (38889).
+  raw = _serialized(SuperMimicRunnerCfg(representation="g1d", **_ALIGNMENT))
+  cfg = load_runner_cfg({"runner_cfg": raw})
+  assert {name: getattr(cfg, name) for name in _ALIGNMENT} == _ALIGNMENT
+
+
 def test_missing_runner_cfg_raises():
   with pytest.raises(ValueError, match="runner_cfg"):
     load_runner_cfg({})
