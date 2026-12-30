@@ -175,6 +175,12 @@ class SuperMimicRunnerCfg:
   target_body_pos / _pos_rel / _rot / _rot_rel); the critic reads the clean goal.
   0: none. Training the G1-D on a robot-frame goal sets 0.05 unless the command line
   sets it (``apply_g1d_defaults``)."""
+  g1d_odometry_noise: bool = True
+  """G1-D: while training, the actor's goal comes from the robot's own pose misread by
+  up to 5 cm in x, y and 0.05 rad in yaw, drawn every step (``C.ANCHOR_POS_NOISE``,
+  ``C.ANCHOR_YAW_NOISE``). False: from its true pose, as ScaleBFM's. A policy trained
+  without it tracks closer where the robot's position is read to about 2 cm, and with it
+  fails less where the reading jumps and drifts less without one."""
   wm_reward_std_scale: float = 1.0
   """Scale of the position and orientation kernel widths of the world-model
   reward the actor trains on (PartyMimic's ``--std_scale``; it trains at 0.35):
@@ -303,6 +309,7 @@ def build_world_model(
     g1d_diff_drive=cfg.g1d_diff_drive,
     g1d_odometry_delay=g1d_odometry_delay(cfg),
     g1d_goal_noise=cfg.g1d_goal_noise,
+    g1d_odometry_noise=cfg.g1d_odometry_noise,
     reward_std_scale=cfg.wm_reward_std_scale,
     reward_palm_kernel=cfg.wm_palm_kernel,
   ).to(device)

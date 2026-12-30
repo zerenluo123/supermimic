@@ -290,7 +290,8 @@ def main() -> None:
       f"speed limit: {args.runner.g1d_waist_vel_limit:g} rad/s, self-collision: "
       f"{args.runner.g1d_self_collision}, odometry delay: "
       f"{tuple(args.runner.g1d_odometry_delay)} steps, actor goal noise: "
-      f"{args.runner.g1d_goal_noise:g}"
+      f"{args.runner.g1d_goal_noise:g}, odometry noise: "
+      f"{args.runner.g1d_odometry_noise}"
     )
 
   args.env.commands["motion"].sampling_mode = (

@@ -71,6 +71,7 @@ def create_representation(
   g1d_diff_drive: bool = False,
   g1d_odometry_delay: tuple[int, int] | None = None,
   g1d_goal_noise: float = 0.0,
+  g1d_odometry_noise: bool = True,
   reward_std_scale: float = 1.0,
   reward_palm_kernel: float = 0.0,
 ) -> StateRepresentation:
@@ -85,12 +86,14 @@ def create_representation(
     or g1d_diff_drive
     or g1d_odometry_delay is not None
     or g1d_goal_noise
+    or not g1d_odometry_noise
     or reward_palm_kernel
   ):
     raise ValueError(
       "g1d_actor_goal / g1d_critic_urr / g1d_chassis_window / g1d_planar_chassis "
       "/ g1d_urr_body_point / g1d_goal_modes / g1d_diff_drive / g1d_odometry_delay "
-      "/ g1d_goal_noise / wm_palm_kernel apply to the g1d representation"
+      "/ g1d_goal_noise / g1d_odometry_noise / wm_palm_kernel apply to the g1d "
+      "representation"
     )
   if name == "gencoord":
     num_joints = infer_num_joints_from_state_dim(full_state_dim)
@@ -116,6 +119,7 @@ def create_representation(
       diff_drive=g1d_diff_drive,
       odometry_delay=g1d_odometry_delay,
       goal_noise=g1d_goal_noise,
+      odometry_noise=g1d_odometry_noise,
     )
     if full_state_dim != rep.full_state_dim:
       raise ValueError(

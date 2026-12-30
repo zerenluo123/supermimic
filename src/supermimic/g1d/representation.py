@@ -113,6 +113,7 @@ class G1DRepresentation(GenCoordRepresentation):
     diff_drive: bool = False,
     odometry_delay: tuple[int, int] | None = None,
     goal_noise: float = 0.0,
+    odometry_noise: bool = True,
   ):
     """``actor_goal``: per window frame the reference joints and their velocities
     (``"joints"``), the reference URR keypoint pose in that frame's reference
@@ -139,7 +140,9 @@ class G1DRepresentation(GenCoordRepresentation):
     one (``_odometry_pose``). ``goal_noise`` (robot-frame goals): while
     ``actor_goal_noise``, uniform noise of this half-width on every entry of the
     actor's goal, as ScaleBFM's actor reads its targets; the world model and the
-    critic read the clean ``wm_goal``."""
+    critic read the clean ``wm_goal``. ``odometry_noise``: while ``actor_goal_noise``,
+    also misread the robot's own pose (``_odometry_noise``), which ScaleBFM does
+    not."""
     super().__init__(C.NJ, torch.tensor(default_state_q(), device=device))
     if actor_goal not in ACTOR_GOALS:
       raise ValueError(f"actor_goal is one of {ACTOR_GOALS}, not {actor_goal!r}")
@@ -155,6 +158,7 @@ class G1DRepresentation(GenCoordRepresentation):
       raise ValueError(f"goal_noise needs a robot-frame actor_goal {ROBOT_FRAME_GOALS}")
     self.odometry_delay = odometry_delay
     self.goal_noise = goal_noise
+    self.odometry_noise = odometry_noise
     self._odometry_delay: tuple[slice, SimContext] | None = None
     self._encoder_bias: tuple[slice, SimContext] | None = None
     self.actor_goal = actor_goal
@@ -358,13 +362,13 @@ class G1DRepresentation(GenCoordRepresentation):
         root_pos, root_quat = self._odometry_pose(
           root_pos, root_quat, rep_state, sim_ctx
         )
-      if self.actor_goal_noise:
+      if self.actor_goal_noise and self.odometry_noise:
         root_pos, root_quat = _odometry_noise(root_pos, root_quat)
       chassis = torch.cat(
         _compiled_anchor_window(root_pos, root_quat, target_pos, target_quat), dim=-1
       )
     else:
-      if self.actor_goal_noise:
+      if self.actor_goal_noise and self.odometry_noise:
         anchor_pos = (
           anchor_pos + (torch.rand_like(anchor_pos) * 2 - 1) * C.ANCHOR_POS_NOISE
         )

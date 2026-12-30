@@ -181,6 +181,23 @@ def test_goal_noise_is_bounded_and_only_the_actors():
   )
 
 
+def test_without_odometry_noise_only_the_goal_noise_is_left():
+  motion = _motion()
+  times = torch.tensor([0, 25, 29, 30, 64, 99])
+  aux, rep_state = _robot_state(motion, times)
+  exact, misread = _rep(odometry_noise=False), _rep()
+  noisy = _rep(odometry_noise=False, goal_noise=0.05)
+  clean = exact.compute_wm_goal(motion, times, aux, rep_state)[1]
+  exact.actor_goal_noise = misread.actor_goal_noise = noisy.actor_goal_noise = True
+  goals = [
+    r.compute_wm_goal(motion, times, aux, rep_state)[1] for r in (exact, misread, noisy)
+  ]
+  torch.testing.assert_close(goals[0], clean, rtol=0, atol=0)
+  assert (goals[1] - clean).abs().amax() > 0.01
+  assert 0.02 < (goals[2] - clean).abs().mean() < 0.03  # uniform on +-0.05: 0.025
+  assert (goals[2] - clean).abs().amax() <= 0.05 + 1e-6
+
+
 def test_goal_noise_and_odometry_delay_need_their_goals():
   with pytest.raises(ValueError, match="goal_noise"):
     G1DRepresentation("cpu", goal_noise=0.05)
