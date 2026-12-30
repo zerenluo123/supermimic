@@ -10,12 +10,14 @@ steps played), also over the whole clip (``return_full_clip``). Also reported:
 which rule ended each failed clip and the tracking precision over the steps
 played (column height error, chassis world xy distance, mean upper-body distance
 to the re-anchored reference and to the reference itself in the world frame, mean
-wrist and palm world distance, mean upper-joint error).
+wrist and palm world distance, mean upper-joint error) and the share of those steps
+with an upper motor above 75% of its torque limit, and at the limit.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -23,6 +25,7 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 from mjlab.managers.event_manager import EventTermCfg
 
+from supermimic.g1d import constants as C
 from supermimic.g1d.env_cfg import (
   FAILURE_RULE_PRESETS,
   FAILURE_RULES,
@@ -81,6 +84,8 @@ class ClipResult:
   wrist_world_err_mean: float = 0.0
   palm_world_err_mean: float = 0.0
   joint_err_mean: float = 0.0
+  motor_high_share: float = 0.0
+  motor_limit_share: float = 0.0
 
 
 def checkpoint_plant(checkpoint_dir: Path) -> dict:
@@ -171,6 +176,16 @@ def lift_feed_forward(env: ManagerBasedRlEnv) -> torch.Tensor:
   return env.sim.model.actuator_biasprm[..., lift.global_ctrl_ids, 0]
 
 
+def motor_loads(env: ManagerBasedRlEnv) -> Callable[[], torch.Tensor]:
+  """Reads the largest |torque| / limit of the upper motors, ``(num_envs,)``."""
+  model = env.sim.mj_model
+  rows = [model.actuator(f"robot/{joint}").id for joint in C.UPPER_JOINTS]
+  limit = model.actuator_forcerange[rows, 1]
+  limit = torch.tensor(limit, dtype=torch.float, device=env.device)
+  columns = torch.tensor(rows, device=env.device)
+  return lambda: (env.sim.data.actuator_force[:, columns].abs() / limit).amax(-1)
+
+
 def load_actor(
   checkpoint_dir: Path, env: ManagerBasedRlEnv, device: str
 ) -> tuple[MultiEncoderAE, object, int]:
@@ -247,6 +262,7 @@ def run_benchmark(
 
   ret, col, xy, up, joint = zeros(), zeros(), zeros(), zeros(), zeros()
   up_world, wrist_world, palm_world = zeros(), zeros(), zeros()
+  high, limited, motor_load = zeros(), zeros(), motor_loads(env)
   steps = torch.zeros(num_envs, dtype=torch.long, device=device)
   pooled_col: list[torch.Tensor] = []
   results: dict[int, ClipResult] = {}
@@ -275,6 +291,9 @@ def run_benchmark(
     wrist_world += terms["wrist_world_err"]
     palm_world += terms["palm_world_err"]
     joint += terms["joint_err"]
+    load = motor_load() * ~(terminated | truncated)  # after a reset: the next clip's
+    high += load > 0.75
+    limited += load > 0.99
     pooled_col.append(terms["column_err"][active])
     done = (terminated | truncated) & active
     for e in done.nonzero().squeeze(-1).tolist():
@@ -303,6 +322,8 @@ def run_benchmark(
         wrist_world_err_mean=float(wrist_world[e]) / st,
         palm_world_err_mean=float(palm_world[e]) / st,
         joint_err_mean=float(joint[e]) / st,
+        motor_high_share=float(high[e]) / st,
+        motor_limit_share=float(limited[e]) / st,
       )
     reset = terminated | truncated
     if reset.any():
@@ -311,7 +332,8 @@ def run_benchmark(
       nxt[ids] += num_envs
       active = current < n_clips
       cmd.forced_frames[ids] = starts[nxt[ids].clamp(max=n_clips - 1)]
-      for t in (ret, col, xy, up, up_world, wrist_world, palm_world, joint):
+      sums = (ret, col, xy, up, up_world, wrist_world, palm_world, joint, high, limited)
+      for t in sums:
         t[ids] = 0.0
       steps[ids] = 0
     hist = torch.cat([hist[:, 1:], obs["actor"].unsqueeze(1)], dim=1)
@@ -347,6 +369,8 @@ def summarize(clips: list[ClipResult], pooled: dict) -> dict:
     "wrist_world_err_mean": weighted("wrist_world_err_mean"),
     "palm_world_err_mean": weighted("palm_world_err_mean"),
     "joint_err_mean": weighted("joint_err_mean"),
+    "motor_high_share": weighted("motor_high_share"),
+    "motor_limit_share": weighted("motor_limit_share"),
     "failed_clips": [c.name for c in clips if c.failed],
     **pooled,
   }
