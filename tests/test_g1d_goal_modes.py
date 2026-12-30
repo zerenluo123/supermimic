@@ -59,6 +59,7 @@ def test_each_reset_draws_the_mode_of_its_episode():
   rows, counts = cmd.mode.unique(dim=0, return_counts=True)
   assert rows.tolist() == [THREE_POINT, FULL]
   assert counts[1] / n == pytest.approx(0.6, abs=0.02)
+  assert torch.equal(cmd.mode_table[cmd.mode_index], cmd.mode)
   # Only the envs that reset draw; the others keep their episode's mode.
   before = cmd.mode.clone()
   cmd._draw_modes(torch.tensor([0, 1]))

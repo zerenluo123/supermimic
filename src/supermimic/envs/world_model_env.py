@@ -131,14 +131,17 @@ class WorldModelEnv:
     self.last_actions = actions
 
     self._compute_commands()
+    self._push_sensor()
 
+    return self.get_observations(), rewards, term_prob
+
+  def _push_sensor(self) -> None:
+    """Move the sensor history on by the present state's."""
     if self.history_length > 1:
       self._past_sensors = torch.cat(
         [self._past_sensors[:, 1:], self._latest_sensor.unsqueeze(1)], dim=1
       )
     self._latest_sensor = self._synth_sensor()
-
-    return self.get_observations(), rewards, term_prob
 
   def motor_load(self, actions: torch.Tensor) -> torch.Tensor:
     """|torque| / limit of each motor at the end of the step just taken with

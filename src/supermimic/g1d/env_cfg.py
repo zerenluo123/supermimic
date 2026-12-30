@@ -81,6 +81,8 @@ from supermimic.utils.tracking_reward import _reanchor_targets
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
 
+  from supermimic.mimicnow.failure_sampler import FailureSampler
+
 
 # ---------------------------------------------------------------------------
 # Shared math (simulator and world model)
@@ -490,6 +492,31 @@ class G1DAction(ActionTerm):
     else:
       robot.set_joint_velocity_target(self._lift_vel, joint_ids=self.lift_ids)
 
+  def plant_state(self) -> torch.Tensor:
+    """Per env what the body sysid holds between control steps, one row: the commands in
+    the dead time, the chassis's rate-limited and lagged speeds, the column's target."""
+    return torch.cat(
+      [
+        self._cmd_history.flatten(1),
+        self._slewed,
+        self._filt_vel,
+        self._lift_target.unsqueeze(1),
+      ],
+      1,
+    )
+
+  def set_plant_state(
+    self, env_ids: torch.Tensor, action: torch.Tensor, state: torch.Tensor
+  ) -> None:
+    """Resume ``env_ids`` from ``state`` (``plant_state``) after ``action``, instead of
+    from their reset state."""
+    history, slewed, speed, lift = state.split([2 * self.CMD_HISTORY, 2, 2, 1], 1)
+    self._raw[env_ids] = action
+    self._cmd_history[env_ids] = history.unflatten(1, (-1, 2))
+    self._slewed[env_ids], self._filt_vel[env_ids] = slewed, speed
+    self._lift_target[env_ids] = lift.squeeze(1)
+    self._restart[env_ids] = False
+
   def reset(self, env_ids=None) -> None:
     ids = slice(None) if env_ids is None else env_ids
     self._raw[ids] = 0.0
@@ -705,9 +732,14 @@ class G1DMotionCommand(MotionCommand):
   mode: torch.Tensor
   """Each env's mode, ``(num_envs, len(C.GOAL_PARTS))``: 1 for each part of the
   actor's goal it is given, 0 for each withheld (``set_goal_modes``)."""
+  mode_index: torch.Tensor
+  """Each env's mode as its position in ``set_goal_modes``'s dict, ``(num_envs,)``."""
   odometry_delay: torch.Tensor
   """Each env's odometry delay of the episode (control steps, ``(num_envs,)``), drawn
   by the ``odometry_delay`` event; the sim context hands it to the representation."""
+  practice: FailureSampler | None = None
+  """The runner's failure-driven resets, which then draw every start frame and end the
+  practice episodes (``use_practice_end``)."""
 
   def __init__(self, cfg: G1DMotionCommandCfg, env: ManagerBasedRlEnv):
     with _g1d_motion_loading(
@@ -736,18 +768,20 @@ class G1DMotionCommand(MotionCommand):
       raise ValueError(
         f"goal mode probabilities must be positive and sum to 1: {modes}"
       )
-    self._mode_table = torch.tensor(
+    self.mode_table = torch.tensor(
       [[part in C.GOAL_MODES[name] for part in C.GOAL_PARTS] for name in modes],
       dtype=torch.float,
       device=self.device,
     )
     self._mode_probs = torch.tensor(list(modes.values()), device=self.device)
+    self.mode_index = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
 
   def _draw_modes(self, env_ids: torch.Tensor) -> None:
     """Each of ``env_ids`` draws the mode of the episode it starts."""
     if self._mode_probs.numel() and len(env_ids):
       drawn = torch.multinomial(self._mode_probs, len(env_ids), replacement=True)
-      self.mode[env_ids] = self._mode_table[drawn]
+      self.mode[env_ids] = self.mode_table[drawn]
+      self.mode_index[env_ids] = drawn
 
   @property
   def robot_joint_pos(self) -> torch.Tensor:
@@ -772,10 +806,14 @@ class G1DMotionCommand(MotionCommand):
 
     on_last = torch.isin(frames, self.motion.motion_ends - 1)
     frames = torch.where(on_last, frames - 1, frames)
+    self._draw_modes(env_ids)
+    if self.practice is not None:
+      fell = self._env.termination_manager.terminated[env_ids]
+      self.practice.finish(env_ids, self.time_steps[env_ids], fell)
+      frames, slots = self.practice.starts(env_ids, self.mode_index[env_ids])
     self.set_time_steps(env_ids, frames)
 
     n = len(env_ids)
-    self._draw_modes(env_ids)
 
     def u(ranges: dict[str, tuple[float, float]], key: str) -> torch.Tensor:
       lo, hi = ranges.get(key, (0.0, 0.0))
@@ -808,6 +846,8 @@ class G1DMotionCommand(MotionCommand):
       joint_pos,
       self.joint_vel[env_ids],
     )
+    if self.practice is not None and self.practice.carried is not None:
+      self.practice.carried.restore(env_ids, slots)
     self._pending_forward = True
 
   def _write_reference_state_to_sim(
@@ -1572,6 +1612,21 @@ def g1d_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     motion.sampling_mode = "start"
   apply_failure_rule(cfg)
   return cfg
+
+
+def practice_end(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Time out the practice episodes that are past the segment they practise."""
+  cmd = _cmd(env)
+  if cmd.practice is None:
+    return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+  return cmd.practice.due(cmd.time_steps)
+
+
+def use_practice_end(cfg: ManagerBasedRlEnvCfg) -> None:
+  """Let ``G1DMotionCommand.practice`` end its episodes (``FailureSampler.due``)."""
+  cfg.terminations["practice_end"] = TerminationTermCfg(
+    func=practice_end, time_out=True
+  )
 
 
 def set_failure_rule(cfg: ManagerBasedRlEnvCfg, rule: FailureRule) -> None:

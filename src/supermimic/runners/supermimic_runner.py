@@ -24,6 +24,7 @@ from supermimic.learners.policy_learner import (
   BpttPolicyLearnerCfg,
 )
 from supermimic.learners.wm_learner import WorldModelLearner, WorldModelLearnerCfg
+from supermimic.mimicnow.training import MimicNow, MimicNowCfg
 from supermimic.models import Dynamics, MultiEncoderAE, build_mlp
 from supermimic.replay_buffer import FieldSpec, ReplayBuffer
 from supermimic.representations import StateRepresentation, create_representation
@@ -235,6 +236,9 @@ class SuperMimicRunnerCfg:
   train.py resolves this into the motion command's cfg before the env is built
   ('return' drives mjlab's 'external' mode)."""
   return_sampler: ReturnSamplerCfg = field(default_factory=ReturnSamplerCfg)
+  mimicnow: MimicNowCfg = field(default_factory=MimicNowCfg)
+  """MimicNow's practice of failures, off by default; training the G1-D turns it on
+  unless the command line sets it (``apply_g1d_practice_defaults``)."""
 
 
 @dataclass
@@ -437,6 +441,7 @@ class SuperMimicRunner:
 
     self._init_common()
     self._init_policy()
+    self._mimicnow = MimicNow(cfg.mimicnow, self)
 
     self.logger = Logger(
       run_name=cfg.run_name,
@@ -511,6 +516,10 @@ class SuperMimicRunner:
     shifted = torch.cat([self._sim_history[:, 1:], next_sensor.unsqueeze(1)], dim=1)
     reset = dones.bool().view(-1, 1, 1)
     self._sim_history = torch.where(reset, next_sensor.unsqueeze(1), shifted)
+
+  @property
+  def sim_context(self) -> SimContext:
+    return self._sim_context
 
   @property
   def _stores_actor_obs(self) -> bool:
@@ -771,12 +780,14 @@ class SuperMimicRunner:
       if mode is not None:
         extra_fields["mode"] = mode.bool()
 
+      self._mimicnow.before_env_step(motion_times)
       next_obs, rewards, dones, extras = self._step_and_store(
         actions,
         curr_states,
         actor_td=actor_td,
         extra_fields=extra_fields,
       )
+      self._mimicnow.after_env_step(motion_times)
       self._advance_sim_history(next_obs["actor"].to(self.device), dones)
       terminated = self.env.unwrapped.termination_manager.terminated
       # Only rank 0 logs, and logging is what clears the buffered extras.
@@ -858,6 +869,7 @@ class SuperMimicRunner:
     upload: Future | None = None
 
     for step in range(self.cfg.max_iterations):
+      self._mimicnow.before_step(step)
       num_collected_steps += self.step()
 
       for _ in range(should_train(step)):
@@ -890,6 +902,7 @@ class SuperMimicRunner:
         elapsed_time = time.time() - start_time
         total_train_time = wm_learn_time + policy_learn_time
         collect_time = elapsed_time - total_train_time
+        loss_dict.update(self._mimicnow.logs())
 
         self.logger.log(
           it=log_count,

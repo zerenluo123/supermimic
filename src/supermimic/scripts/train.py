@@ -22,6 +22,7 @@ from supermimic.g1d.env_cfg import (  # noqa: E402
   use_body_sysid,
   use_hands,
   use_odometry_delay,
+  use_practice_end,
   use_self_collision,
 )
 from supermimic.g1d.representation import ROBOT_FRAME_GOALS  # noqa: E402
@@ -285,6 +286,8 @@ def main() -> None:
       use_self_collision(args.env)
     if any(args.runner.g1d_odometry_delay):
       use_odometry_delay(args.env, args.runner.g1d_odometry_delay)
+    if args.runner.mimicnow.failure_resets:
+      use_practice_end(args.env)
     print(
       f"[INFO] G1-D chassis exact lag: {args.runner.g1d_chassis_exact_lag}, waist "
       f"speed limit: {args.runner.g1d_waist_vel_limit:g} rad/s, self-collision: "
