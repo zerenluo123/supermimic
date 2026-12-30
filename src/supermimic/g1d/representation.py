@@ -201,10 +201,25 @@ class G1DRepresentation(GenCoordRepresentation):
       device=self._default_joint_pos.device,
     )
     self._torso_offset = torso_offset_xz(env.sim.mj_model)
+    self._bind_motors(env.sim.mj_model, jm)
     if self.urr_table and (self.actor_goal == "urr" or self.critic_urr):
       motion_urr_table(
         env.command_manager.get_term("motion").motion, self.critic_urr, self.urr_offsets
       )
+
+  def _bind_motors(self, model, jm: G1DJointMap) -> None:
+    """What ``motor_load`` reads, as tensors: it also runs in captured updates."""
+    dev = self._default_joint_pos.device
+    rows = [model.actuator(f"robot/{joint}").id for joint in C.UPPER_JOINTS]
+    self._motors = tuple(  # kp, kd, torque limit
+      torch.tensor(values[rows], dtype=torch.float, device=dev)
+      for values in (
+        model.actuator_gainprm[:, 0],
+        -model.actuator_biasprm[:, 2],
+        model.actuator_forcerange[:, 1],
+      )
+    )
+    self._upper_index = torch.tensor(jm.upper, device=dev)
 
   def apply_prediction(
     self,
@@ -303,6 +318,21 @@ class G1DRepresentation(GenCoordRepresentation):
       sim_actor_obs=sim_actor_obs,
       noisy=noisy,
     )
+
+  def motor_load(
+    self, joint_state: torch.Tensor, command: torch.Tensor, sim_ctx: torch.Tensor
+  ) -> torch.Tensor:
+    """|torque| / limit of the 16 upper motors in ``joint_state`` under the action
+    term's processed ``command``: the plant's PD law before its limit clips it, so
+    above 1 where a motor saturates."""
+    kp, kd, limit = self._motors
+    target = command[..., : C.NUM_UPPER]
+    if self._encoder_bias is not None:  # as G1DAction.process_actions
+      columns, sim_context = self._encoder_bias
+      bias = sim_context.denormalize(sim_ctx, columns)
+      target = target - bias[..., self._upper_index]
+    qj, vj = joint_state.chunk(2, dim=-1)
+    return ((kp * (target - qj[..., 1:]) - kd * vj[..., 1:]) / limit).abs()
 
   # ------------------------------------------------------------------
   # Goal

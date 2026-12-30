@@ -129,6 +129,42 @@ def test_actor_ema_averages_from_the_first_update():
   assert actor.weight.detach() == second
 
 
+class _LoadedEnv(_TwoStepEnv):
+  """Two motors at half and at 1.5 times their limit; at most 4 reward a step."""
+
+  max_step_reward = 4.0
+  load = (0.5, 1.5)
+
+  def motor_load(self, actions: torch.Tensor) -> torch.Tensor:
+    return torch.tensor([self.load]).expand(NUM_ENVS, 2) + 0.0 * actions
+
+
+# (1.5 - 0.75) / 0.25 = 3 on the second motor alone; beyond 3 in all the cost is capped.
+@pytest.mark.parametrize("load", [(0.5, 1.5), (4.0, 9.0)])
+def test_torque_near_its_limit_costs_the_actor_but_not_the_critic(load):
+  def update(weight: float):
+    torch.manual_seed(0)
+    env = _LoadedEnv()
+    env.load = load
+    learner = ActorCriticPolicyLearner(
+      _DummyActor(),
+      _ConstantCritic(1.0),
+      env,
+      ActorCriticPolicyLearnerCfg(horizon=2, gamma=0.99, torque_weight=weight),
+    )
+    return learner.update([TensorDict({}, batch_size=[NUM_ENVS])])
+
+  free, loaded = update(0.0), update(0.1)
+  # 0.1 * 4 * 3 a step, and the second step counts 0.99 * 0.5.
+  cost = 1.2 * (1 + 0.99 * 0.5) / 2
+  assert (free["Policy/reward"] - loaded["Policy/reward"]).item() == pytest.approx(cost)
+  assert loaded["Policy/torque_cost"].item() == pytest.approx(2.4)
+  assert "Policy/torque_cost" not in free
+  torch.testing.assert_close(
+    free["Policy/value_function"], loaded["Policy/value_function"]
+  )
+
+
 def test_no_actor_ema_stores_the_live_actor():
   actor = _DummyActor()
   learner = BpttPolicyLearner(actor, _TwoStepEnv(), BpttPolicyLearnerCfg(horizon=2))

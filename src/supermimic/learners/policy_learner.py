@@ -40,6 +40,14 @@ class BpttPolicyLearnerCfg:
   ``--pi_ema``, 0.995 there): the checkpoint's actor is the average, the simulator
   keeps collecting with the live actor. 0 keeps no average. Training the G1-D sets
   0.995 unless the command line sets it (``apply_g1d_defaults``)."""
+  torque_weight: float = 0.0
+  """Cost of the imagined motors' torque in the actor's return, in the form of
+  MimicNow's self-clearance cost: each step loses this share of the step's highest
+  reward times min(3, the sum over motors of max(0, (load - ``torque_start``) / (1 -
+  ``torque_start``))), a load being |torque| / limit (``WorldModelEnv.motor_load``).
+  The critic's rewards leave it out, as MimicNow's. 0: no cost."""
+  torque_start: float = 0.75
+  """The load above which ``torque_weight`` costs (HEFT's 0.75)."""
 
 
 @dataclass
@@ -160,7 +168,7 @@ class BpttPolicyLearner:
     """Imagine one rollout from ``start`` and take one actor step on its return."""
     cfg = self.cfg
     obs = self.wm_env.reset(start)
-    ret, aux_loss, survival = 0.0, 0.0, 1.0
+    ret, aux_loss, survival, torque_cost = 0.0, 0.0, 1.0, 0.0
     rollout: list[TensorDict] = []
     for t in range(cfg.horizon):
       with torch.autocast("cuda", torch.bfloat16, enabled=obs.is_cuda and cfg.bf16):
@@ -168,6 +176,10 @@ class BpttPolicyLearner:
       next_obs, reward, term_prob = self.wm_env.step(actions)
       step = {"critic": obs["critic"], "reward": reward, "done": term_prob}
       rollout.append(TensorDict(step, batch_size=reward.shape).detach())
+      if cfg.torque_weight > 0:
+        cost = self._torque_cost(actions)
+        torque_cost = torque_cost + cost.mean().detach()
+        reward = reward - cost
       ret = ret + cfg.gamma**t * survival * reward
       aux_loss = aux_loss + getattr(self.actor, "auxiliary_loss", lambda: 0.0)()
       if cfg.survival_masking:
@@ -178,12 +190,21 @@ class BpttPolicyLearner:
     grad_norm = _optimize_step(
       self.actor_optimizers, loss, self.actor_params, 1.0, cfg.grad_clip_value
     )
+    costs = {"torque_cost": torque_cost} if cfg.torque_weight > 0 else {}
     return {
       "return": ret.mean().detach(),
       "grad_norm": grad_norm,
+      **costs,
       **self._fit_critic(rollout, obs),
       **getattr(self.actor, "auxiliary_stats", lambda: {})(),
     }
+
+  def _torque_cost(self, actions: torch.Tensor) -> torch.Tensor:
+    """``torque_weight``'s cost of the step just imagined with ``actions``."""
+    start = self.cfg.torque_start
+    over = ((self.wm_env.motor_load(actions) - start) / (1.0 - start)).clamp(min=0.0)
+    over = over.sum(-1).clamp(max=3.0)  # an untrained policy overloads every motor
+    return self.cfg.torque_weight * self.wm_env.max_step_reward * over
 
   def _bootstrap(
     self, obs: TensorDict, survival: torch.Tensor, term_prob: torch.Tensor

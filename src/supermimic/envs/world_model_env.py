@@ -120,6 +120,7 @@ class WorldModelEnv:
       self.last_actions,
       *self._ref_body_state,
     )
+    self._stepped_joints = self.joint_state
     if self._representation_terminates:
       # The failure rules and the reward read the same bodies: one pass for both.
       error, rewards = self.representation.failure_error_and_reward(*scored)
@@ -138,6 +139,13 @@ class WorldModelEnv:
     self._latest_sensor = self._synth_sensor()
 
     return self.get_observations(), rewards, term_prob
+
+  def motor_load(self, actions: torch.Tensor) -> torch.Tensor:
+    """|torque| / limit of each motor at the end of the step just taken with
+    ``actions`` (the G1-D's ``G1DRepresentation.motor_load``)."""
+    return self.representation.motor_load(
+      self._stepped_joints, self.dynamics.proc(actions), self.sim_ctx
+    )
 
   def _synth_sensor(self) -> torch.Tensor:
     """Synthesize the actor's sensor from the current WM state."""
