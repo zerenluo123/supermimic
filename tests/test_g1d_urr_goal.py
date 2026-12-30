@@ -30,6 +30,7 @@ from supermimic.representations import (
   extract_actor_goal,
   goal_window_indices,
 )
+from supermimic.tasks.task_spec import make_motion_task
 from supermimic.utils.helpers import quat_to_rot6d
 
 PALMS = ("left_hand_palm_link", "right_hand_palm_link")
@@ -539,3 +540,27 @@ def test_robot_frame_goal_needs_chassis_window_and_the_robot():
   rep = _rep(actor_goal="urr_robot", chassis_window=True)
   with pytest.raises(ValueError, match="rep_state"):
     rep.compute_wm_goal(motion, times, _robot_aux(motion, times))
+
+
+def test_goal_compiles_as_one_graph_with_the_same_values():
+  """Collection compiles the actor's goal (``SuperMimicRunner._init_policy``): nothing
+  in it may fall back to plain PyTorch, and the values stay."""
+  motion = _half_motion()
+  times = torch.tensor([0, 25, 29, 30, 64, 99])
+  aux, rep_state = _robot_state(motion, times)
+  rep = _rep(
+    actor_goal="urr_robot_rel",
+    critic_urr=True,
+    chassis_window=True,
+    urr_table=False,
+    goal_modes=True,
+    odometry_delay=(4, 6),
+    goal_noise=0.05,
+  )
+  rep.dt = 0.02
+  goal = make_motion_task(rep, num_goals=0).extract_training_goal
+  args = (motion, times, aux, rep_state)
+  with torch.compiler.set_stance("force_eager"):  # the helpers it calls compiled too
+    plain = goal(*args)
+  one_graph = torch.compile(goal, backend="eager", fullgraph=True)
+  torch.testing.assert_close(one_graph(*args), plain, atol=1e-5, rtol=0)

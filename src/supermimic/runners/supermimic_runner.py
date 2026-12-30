@@ -665,9 +665,15 @@ class SuperMimicRunner:
       history_length=self.cfg.history_length,
       termination_softness=self.cfg.termination_softness,
     )
+    self._collection_goals = {
+      ts.name: ts.extract_training_goal for ts in self._active_task_specs
+    }
     if torch.cuda.is_available():
       self.wm_env.step = torch.compile(self.wm_env.step)
       self.wm_env.reset = torch.compile(self.wm_env.reset)
+      self._collection_goals = {
+        name: torch.compile(goal) for name, goal in self._collection_goals.items()
+      }
 
     self._configure_reset_sampling()
 
@@ -698,10 +704,8 @@ class SuperMimicRunner:
       noisy=proprio,
     )
     goals = {
-      ts.name: ts.extract_training_goal(
-        self.motion, motion_times, aux_state, rep_state, sim_ctx
-      )
-      for ts in self._active_task_specs
+      name: goal(self.motion, motion_times, aux_state, rep_state, sim_ctx)
+      for name, goal in self._collection_goals.items()
     }
     modes = None if mode is None else {"motion": mode}
     return build_actor_obs_td(goals, self._collection_history(sensor), None, modes)
