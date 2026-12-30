@@ -45,7 +45,8 @@ class BpttPolicyLearnerCfg:
   MimicNow's self-clearance cost: each step loses this share of the step's highest
   reward times min(3, the sum over motors of max(0, (load - ``torque_start``) / (1 -
   ``torque_start``))), a load being |torque| / limit (``WorldModelEnv.motor_load``).
-  The critic's rewards leave it out, as MimicNow's. 0: no cost."""
+  The critic's rewards leave it out, as MimicNow's. 0: no cost. Training the G1-D sets
+  0.1 unless the command line sets it (``apply_g1d_practice_defaults``)."""
   torque_start: float = 0.75
   """The load above which ``torque_weight`` costs (HEFT's 0.75)."""
 

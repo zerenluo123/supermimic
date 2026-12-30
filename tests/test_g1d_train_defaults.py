@@ -15,6 +15,7 @@ from supermimic.scripts.train import (
   apply_g1d_defaults,
   apply_g1d_end_effector_defaults,
   apply_g1d_env_defaults,
+  apply_g1d_practice_defaults,
 )
 
 
@@ -260,3 +261,48 @@ def test_g1d_keeps_explicit_end_effector_settings():
   apply_g1d_env_defaults(env, ["--env.commands.motion.world-reward", "False"])
   apply_g1d_end_effector_defaults(cfg, env, [])
   assert (cfg.g1d_wrist_payload, cfg.wm_palm_kernel) == (2.0, 0.0)
+
+
+def _practice(args: list[str]) -> tuple:
+  cfg, env = SuperMimicRunnerCfg(), g1d_env_cfg()
+  apply_g1d_defaults(cfg, args)
+  apply_g1d_practice_defaults(cfg, env, args)
+  p = cfg.mimicnow
+  return (
+    p.failure_resets,
+    p.screening,
+    cfg.sampling_mode,
+    env.episode_length_s,
+    cfg.policy.torque_weight,
+  )
+
+
+def test_g1d_defaults_practise_failures_and_charge_torque():
+  assert _practice([]) == (True, True, "uniform", 20.0, 0.1)
+
+
+@pytest.mark.parametrize(
+  ("args", "expected"),
+  [
+    # Without the failure resets, the resets of the recipe before.
+    (
+      ["--runner.mimicnow.failure-resets", "False"],
+      (False, False, "return", 10.0, 0.1),
+    ),
+    (["--runner.mimicnow.screening=False"], (True, False, "uniform", 20.0, 0.1)),
+    (["--runner.sampling-mode", "return"], (True, True, "return", 20.0, 0.1)),
+    (["--env.episode-length-s", "10"], (True, True, "uniform", 10.0, 0.1)),
+    (["--runner.policy.torque_weight=0"], (True, True, "uniform", 20.0, 0.0)),
+    # The practice needs the body sysid.
+    (["--runner.g1d-body-sysid", "False"], (False, False, "return", 10.0, 0.1)),
+  ],
+)
+def test_g1d_keeps_an_explicit_practice(args, expected):
+  assert _practice(args) == expected
+
+
+def test_g1d_odometry_noise_is_a_switch_the_defaults_leave_alone():
+  for noise in (True, False):
+    cfg = SuperMimicRunnerCfg(g1d_odometry_noise=noise)
+    apply_g1d_defaults(cfg, [])
+    assert cfg.g1d_odometry_noise is noise

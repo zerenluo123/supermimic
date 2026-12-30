@@ -210,6 +210,42 @@ def apply_g1d_end_effector_defaults(
     print("[INFO] G1-D world-model reward: palm kernel 0.5")
 
 
+def apply_g1d_practice_defaults(
+  runner: SuperMimicRunnerCfg, env: ManagerBasedRlEnvCfg, args: list[str]
+) -> None:
+  """The G1-D practises the segments where its policy fails, as MimicNow does
+  (``mimicnow.failure_resets``): among them those the world model finds
+  (``mimicnow.screening``), the rest of the library drawn uniformly
+  (``sampling_mode``), in episodes of up to 20 s. Its actor pays for motor torque near
+  the limit (``policy.torque_weight`` 0.1). Unless the command line sets them; without
+  the failure resets the other three of the practice stay as they were. The practice
+  needs the body sysid and the goal modes. Call after ``apply_g1d_defaults``."""
+  practice = runner.mimicnow
+  if (
+    runner.g1d_body_sysid
+    and runner.g1d_goal_modes
+    and not practice.failure_resets
+    and not _passed(args, "--runner.mimicnow.failure-resets")
+  ):
+    practice.failure_resets = True
+  if practice.failure_resets:
+    if not practice.screening and not _passed(args, "--runner.mimicnow.screening"):
+      practice.screening = True
+    if runner.sampling_mode == "return" and not _passed(args, "--runner.sampling-mode"):
+      runner.sampling_mode = "uniform"
+    if not _passed(args, "--env.episode-length-s"):
+      env.episode_length_s = 20.0
+  if runner.policy.torque_weight == 0.0 and not _passed(
+    args, "--runner.policy.torque-weight"
+  ):
+    runner.policy.torque_weight = 0.1
+  print(
+    f"[INFO] G1-D practice of failures: {practice.failure_resets}, screening: "
+    f"{practice.screening}, episodes: {env.episode_length_s:g} s, torque cost: "
+    f"{runner.policy.torque_weight:g}"
+  )
+
+
 def main() -> None:
   # Parse first argument to choose the task.
   all_tasks = list_tasks()
@@ -263,6 +299,7 @@ def main() -> None:
     apply_g1d_defaults(args.runner, remaining_args)
     apply_g1d_env_defaults(args.env, remaining_args)
     apply_g1d_end_effector_defaults(args.runner, args.env, remaining_args)
+    apply_g1d_practice_defaults(args.runner, args.env, remaining_args)
     apply_reward_rule(args.env)
     apply_failure_rule(args.env)
     # The env draws each episode's mode; the actor trains on it.

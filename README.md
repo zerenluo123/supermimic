@@ -53,13 +53,39 @@ command to retrain it.
 | `g1d-v0.1.0` | Dex3 hands; the actor reads the column velocity; hidden wrist payload up to 2 kg; palm kernel 0.5 | job 26325, step 70k (code 236b744, the same recipe set by flags) |
 | `g1d-v0.2.0` | as `g1d-v0.1.0`, on the simulation platform's Sharpa Wave hands, with an actor that does not read the column velocity | job 32053, step 70k (code 644a57b, the same recipe set by flags) |
 | `g1d-v0.3.0` | as `g1d-v0.2.0`, on the simulation platform's robot with its Wuji glove hands as one model (colliding hands, the platform's wider shoulder and elbow ranges) and self-collision; on the real robot's body sysid (chassis dead time and accel / decel limits, drawn per episode; the column commanded by height; the waist's gains) with the chassis lag stepped exactly and the waist speed limited to 5 rad/s; the actor builds its goal from odometry 4-6 control steps late, with noise of 0.05 on it | job 38889, step 90k (code 0d7c655, the same recipe set by flags, on the 1349 h library with the chassis replanned to the real robot's accel limits, `-sysidbase`) |
+| `g1d-v0.4.0` | as `g1d-v0.3.0`, practising failures as [MimicNow](https://github.com/wangyenjen/MimicNow) does (`supermimic/mimicnow/`): resets go to the segments where the policy falls or, played through the whole library in the world model from 55% of the run on, nearly fails (`--runner.mimicnow.*`), in episodes of up to 20 s; the actor pays for motor torque above 75% of the limit (`--runner.policy.torque-weight` 0.1) | jobs 124804 and 124805 (seeds 1 and 2), step 90k (the same recipe set by flags, on the 2449 h library `-sysidbase-armclean1`, four cards) |
 
-On a later tag, `--runner.g1d-hands sharpa_wave --runner.g1d-self-collision False
---runner.g1d-body-sysid False --runner.g1d-waist-vel-limit 0
+On a later tag, `--runner.mimicnow.failure-resets False --runner.policy.torque-weight 0`
+trains the `g1d-v0.3.0` recipe again. With these, `--runner.g1d-hands sharpa_wave
+--runner.g1d-self-collision False --runner.g1d-body-sysid False
+--runner.g1d-waist-vel-limit 0
 --runner.g1d-odometry-delay "(0,0)" --runner.g1d-goal-noise 0` trains the `g1d-v0.2.0`
 recipe again, and with `--runner.g1d-hands dex3 --runner.g1d-actor-column-vel True`
 for its hands the `g1d-v0.1.0` recipe. Saved checkpoints always load with the
 settings they were trained with.
+
+`--runner.g1d-odometry-noise` (default True) is the error put on the robot's own position
+while training, up to 5 cm and 0.05 rad every step. Set it by how well the robot will know
+its position. Both kinds at step 90k in simulation (two seeds each unless noted, whole-body
+goal unless noted):
+
+| | True (default) | False |
+|---|---|---|
+| Failures at 2 kg, position exact (13,964 runs, both goal modes) | 21, 22 | 16, 17 |
+| Palm error at 2 kg, position exact | 2.5 cm | 1.6 cm |
+| Failures at 2 kg, position misread by up to 5 cm once a second (both goal modes) | 42, 40 | 94 (one seed) |
+| Chassis after standing 1 minute without a position | 0.8 m | 3.3 m (one seed) |
+
+So: True on the wheels' odometry or where the position may drop out, False where it is good
+to about 2 cm all the time, as from a tracker.
+
+On four cards: `torchrun --standalone --nproc-per-node 4 src/supermimic/scripts/train.py
+SuperMimic-GenCoord-G1D --motion-file <library> --env.commands.motion.shard-motions True
+--env.commands.motion.half-precision-motions True --runner.mimicnow.screen-trial 1100
+--runner.max-iterations 120001 --runner.keep-checkpoints True`. The screening needs the
+most memory of the run; `screen-trial` tries one early, so that a card too small for it
+stops the run at once. Take step 90k: later ones fail about as rarely, but the two runs
+without the odometry noise had learned to jerk the column by step 120k.
 
 ## G1-D offline replay
 
